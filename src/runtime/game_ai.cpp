@@ -17,6 +17,7 @@
 */
 
 #include "game.h"
+#include <algorithm>
 #include <cstdlib>
 #include <iterator>
 #include <vector>
@@ -42,7 +43,7 @@ namespace GamePrivate
         ICE_CUBE_DAMAGE = 16,
         CRUSHER_SPEED_MASK = 3,
         AUTOKILL = -1024,
-        RESPAWN_DELAY = 20,
+        RESPAWN_DELAY = 30,
         RESPAWN_SLICE = 7,
     };
 }
@@ -60,16 +61,21 @@ void CGame::manageSpawns(const uint32_t ticks)
             if (!spawn.active)
                 continue;
 
-            // spawn.debug();
+            // the original cell must be free before it re-spawns: no monster
+            // on it and the player is not standing there (the player is not
+            // in the monster grid). Hold the delay countdown while the cell
+            // is occupied, otherwise it burns to zero during the wait and the
+            // object pops out instantly -- a too-quick secondary respawn --
+            // the moment the cell frees.
+            if (findMonsterAt(spawn.x, spawn.y) != INVALID ||
+                m_player.pos() == Pos{spawn.x, spawn.y})
+                continue;
+
             if (spawn.delay)
             {
                 --spawn.delay;
                 continue;
             }
-
-            int i = findMonsterAt(spawn.x, spawn.y);
-            if (i != INVALID)
-                continue;
 
             --spawn.active;
             spawn.delay = RESPAWN_DELAY;
@@ -165,14 +171,14 @@ void CGame::handleBossPath(CBoss &boss)
     }
 }
 
-bool CGame::handleBossBullet(CBoss &boss)
+bool CGame::handleBossBullet(CBoss &boss, const bulletSpec_t &spec)
 {
     const Pos bw = boss.worldPos(); // Full-tile position (m_x/2, m_y/2)
     const int bx = bw.x;
     const int by = bw.y;
     const CActor &player = m_player;
     CActor *bullet = nullptr;
-    const auto tileID = boss.data()->bullet;
+    const auto tileID = spec.tile;
     const auto &hitbox = boss.hitbox();
 
     if (player.y() < by - hitbox.height)
@@ -193,17 +199,28 @@ bool CGame::handleBossBullet(CBoss &boss)
     }
     if (bullet != nullptr)
     {
-        playSound(boss.data()->bullet_sound);
+        playSound(spec.sound);
         boss.setState(CBoss::BossState::Attack);
         playSound(boss.data()->attack_sound);
-        if (boss.data()->bullet_algo != BossData::Path::NONE)
+        if (spec.algo != BossData::Path::NONE)
         {
-            bullet->startPath(m_player.pos(), boss.data()->bullet_algo, boss.data()->bullet_ttl);
+            bullet->startPath(m_player.pos(), spec.algo, spec.ttl);
         }
 
         return true;
     }
     return false;
+}
+
+// first declared SKILL_SPECIAL1 slot (it parameterizes the contact hit-test
+// and gates the proximity lunge, plan skill-bullet-payload retire);
+// nullptr if none
+static const bossSkill_t *special1Slot(const bossData_t *bd)
+{
+    for (uint8_t i = 0; i < bd->skillCount; ++i)
+        if (g_skillDefs[bd->skills[i].skill].kind == SKILL_SPECIAL1)
+            return &bd->skills[i];
+    return nullptr;
 }
 
 void CGame::handleBossHitboxContact(CBoss &boss, const uint32_t ticks)
@@ -214,16 +231,8 @@ void CGame::handleBossHitboxContact(CBoss &boss, const uint32_t ticks)
     // SPECIAL1 contact hits only land on ticks passing rng.range(0, rate),
     // rng re-seeded to the tick like manageBosses. Slot-less bosses, and
     // MAIN/ATTACK/SPECIAL2 hits, are untouched.
-    int special1Rate = -1;
-    for (uint8_t i = 0; i < boss.data()->skillCount; ++i)
-    {
-        const bossSkill_t &slot = boss.data()->skills[i];
-        if (g_skillDefs[slot.skill].kind == SKILL_SPECIAL1)
-        {
-            special1Rate = slot.rate;
-            break;
-        }
-    }
+    const bossSkill_t *s1 = special1Slot(boss.data());
+    const int special1Rate = s1 ? s1->rate : -1;
     bool special1Ok = true;
     if (special1Rate >= 0)
     {
@@ -234,18 +243,14 @@ void CGame::handleBossHitboxContact(CBoss &boss, const uint32_t ticks)
     }
 
     //  Attack hitbox: Affect all player tiles it overlaps
-    boss.testHitbox1(m_map, [](const Pos &p, auto type)
-                     {
+    boss.testHitbox1(m_map, [](const Pos &p, auto type) {
                          (void)type;
                          // type-based like every other player-detection site
-                         return getTileDef(m_map.at(p.x, p.y)).type == TYPE_PLAYER;
-                     },
-                     [&boss, this, &playerDamage, special1Ok](const HitResult &r)
-                     {
-                         if (r.type == BossData::SPECIAL1 && !special1Ok)
-                             return; // rate-gated: this tick whiffs
-                         playerDamage = std::max(boss.damage(r.type), playerDamage); // find player damage
-                     });
+                         return getTileDef(m_map.at(p.x, p.y)).type == TYPE_PLAYER; }, [&boss, this, &playerDamage, special1Ok](const HitResult &r) {
+        if (r.type == BossData::SPECIAL1 && !special1Ok)
+            return;                                                 // rate-gated: this tick whiffs
+        playerDamage = std::max(boss.damage(r.type), playerDamage); // find player damage
+    });
 
     if (playerDamage)
         addHealth(-playerDamage); // hurtPlayer
@@ -253,16 +258,14 @@ void CGame::handleBossHitboxContact(CBoss &boss, const uint32_t ticks)
     const uint32_t boss_flags = boss.data()->flags;
     if (boss_flags & BOSS_FLAG_ICE_DAMAGE)
     {
-        boss.testHitbox1(m_map, [](const Pos &pos, auto type)
-                         {
-                             (void)type;
-                             const CMap &map = CGame::getMap();
-                             const auto c = map.at(pos.x, pos.y);
-                             const TileDef &def = getTileDef(c);
-                             return def.type == TYPE_ICECUBE; // check if IceCube
-                         },
-                         [&boss, this](const HitResult &r)
-                         {
+        boss.testHitbox1(m_map, [](const Pos &pos, auto type) {
+            (void)type;
+            const CMap &map = CGame::getMap();
+            const auto c = map.at(pos.x, pos.y);
+            const TileDef &def = getTileDef(c);
+            return def.type == TYPE_ICECUBE; // check if IceCube
+        },
+                         [&boss, this](const HitResult &r) {
                              const Pos &pos = r.pos;
                              playSound(SOUND_SPLASH01);
                              if (r.type != BossData::HitBoxType::SPECIAL1)
@@ -287,17 +290,15 @@ void CGame::handleBossHitboxContact(CBoss &boss, const uint32_t ticks)
     }
 
     // test if boss has set off barrel
-    boss.testHitbox1(m_map, [](const Pos &pos, auto type)
-                     {
-                         if (type != BossData::HitBoxType::SPECIAL1)
-                             return false;
-                         const CMap &map = CGame::getMap();
-                         const auto c = map.at(pos.x, pos.y);
-                         const TileDef &def = getTileDef(c);
-                         return def.type == TYPE_BARREL; // check if barrel
-                     },
-                     [&boss, this](const HitResult &r)
-                     {
+    boss.testHitbox1(m_map, [](const Pos &pos, auto type) {
+        if (type != BossData::HitBoxType::SPECIAL1)
+            return false;
+        const CMap &map = CGame::getMap();
+        const auto c = map.at(pos.x, pos.y);
+        const TileDef &def = getTileDef(c);
+        return def.type == TYPE_BARREL; // check if barrel
+    },
+                     [&boss, this](const HitResult &r) {
                          fuseBarrel(r.pos); // lit fuse for barrel
                      });
 }
@@ -315,17 +316,12 @@ void CGame::manageBosses(const uint32_t ticks)
 
         // customize animation speed
         const int speed_anime = boss.data()->speed_anime;
-        const uint32_t boss_flags = boss.data()->flags;
         if (speed_anime == 0 || (ticks % speed_anime) == 0)
             boss.animate();
 
         // ignore dead bosses
         if (boss.state() == CBoss::BossState::Death)
             continue;
-
-        const Pos bw = boss.worldPos(); // Full-tile position (m_x/2, m_y/2)
-        const int bx = bw.x;
-        const int by = bw.y;
 
         // hitbox attack (a SPECIAL1 slot rate-gates the contact hits, §7)
         handleBossHitboxContact(boss, ticks);
@@ -351,25 +347,10 @@ void CGame::manageBosses(const uint32_t ticks)
 
             const bossData_t *bd = boss.data();
 
-            // §7: a declared SKILL_BULLET slot takes over firing — the legacy
-            // rate gate yields so a migrated boss cannot double-fire.
-            bool hasBulletSlot = false;
-            for (uint8_t i = 0; i < bd->skillCount; ++i)
-                hasBulletSlot = hasBulletSlot || g_skillDefs[bd->skills[i].skill].kind == SKILL_BULLET;
-
-            if (!hasBulletSlot &&
-                boss.distance(player) <= bd->distance_attack &&
-                bd->bullet != TILES_BLANK)
-            {
-                // Fireball spawning
-                if (rng.range(0, bd->bullet_rate) == 0 && bx > 2 && by > 0)
-                {
-                    handleBossBullet(boss);
-                }
-            }
-
-            // Skill casting: per-slot rng gate, same tick-determinism as the
-            // legacy bullet gate above. distance_pursuit already holds here.
+            // Skill casting (plan §7 + skill-bullet-payload retire): per-slot
+            // rng gate; the old legacy `bullet` rate gate is gone — bullet
+            // attacks are SKILL_BULLET slots now. distance_pursuit already
+            // holds here.
             for (uint8_t i = 0; i < bd->skillCount; ++i)
             {
                 const bossSkill_t &slot = bd->skills[i];
@@ -379,7 +360,7 @@ void CGame::manageBosses(const uint32_t ticks)
                 switch (sk.kind)
                 {
                 case SKILL_BULLET:
-                    handleBossBullet(boss); // reads the boss's own bullet* fields
+                    handleBossBullet(boss, slot.bullet); // per-slot payload (plan §3)
                     break;
                 case SKILL_SPECIAL1:
                     break; // no cast spawn — rate-gates the contact hit-test instead
@@ -399,10 +380,18 @@ void CGame::manageBosses(const uint32_t ticks)
             }
             handleBossPath(boss);
 
-            if ((boss_flags & BOSS_FLAG_PROXIMITY_ATTACK) &&
+            // Proximity lunge (maintainer ruling, plan skill-bullet-payload
+            // retire): a declared SPECIAL1 slot implies the proximity attack
+            // (the legacy flag's role); the slot's rate gates the cadence.
+            // The retired `bullet` line fed that rate to the old flag-gated
+            // lunge (Arachine's `bullet TILES_BLANK rate=5`), so gating on
+            // the slot alone keeps Arachine/Beholder lunging. No SPECIAL1
+            // slot (or rate=0) = never lunges.
+            const bossSkill_t *s1 = special1Slot(bd);
+            if (s1 && s1->rate > 0 &&
                 boss.state() != CBoss::BossState::Attack &&
                 (boss.distance(player) <= boss.data()->distance_attack) &&
-                rng.range(0, boss.data()->bullet_rate) == 0)
+                rng.range(0, s1->rate) == 0)
             {
                 // NEW: Compute direction to player
                 const Pos boss_pos = boss.worldPos(); // Full-tile position (m_x/2, m_y/2)
@@ -441,8 +430,7 @@ void CGame::manageMonsters(const uint32_t ticks)
     std::vector<CActor> newMonsters;
     std::set<int, std::greater<int>> deletedMonsters;
 
-    auto isDeleted = [&deletedMonsters](int i)
-    {
+    auto isDeleted = [&deletedMonsters](int i) {
         return deletedMonsters.find(i) != deletedMonsters.end();
     };
 
@@ -473,11 +461,9 @@ void CGame::manageMonsters(const uint32_t ticks)
         if (def.speed < speedCount && !speeds[def.speed])
             continue;
 
-        if (actor.type() == TYPE_MONSTER)
-        {
-            handleMonster(actor, def);
-        }
-        else if (actor.type() == TYPE_MONSTERV3)
+        if (actor.type() == TYPE_MONSTER ||
+            actor.type() == TYPE_MONSTERV3 ||
+            actor.type() == TYPE_GHOST)
         {
             handleMonsterV3(actor, def, ticks);
         }
@@ -542,42 +528,32 @@ void CGame::manageMonsters(const uint32_t ticks)
         rebuildMonsterGrid();
 }
 
-void CGame::handleMonster(CActor &actor, const TileDef &def)
+// AI_PATROL supplement (docs/plans/ai-patrol-plan.md): idle patrol toward
+// cardinal posts anchored on CActor::origin(). Pure function of tick +
+// origin: no RNG, no state, deterministic by construction.
+static constexpr int PATROL_RADIUS = 6;     // cells from m_origin
+static constexpr int PATROL_LEG_TICKS = 10; // post rotation cadence;
+                                            // mirrors CPath's
+                                            // PATH_TIMEOUT_MAX (10)
+
+// Cardinal posts only (4-direction world), clamped to map bounds so
+// LineOfSight::findPath never reaches its out-of-bounds LOGE path (it
+// bounds-validates the goal, ai_path.cpp bounds contract). The
+// origin-derived phase desynchronizes neighboring patrollers without
+// state or RNG.
+static Pos patrolPost(const Pos &origin, const uint32_t ticks,
+                      const int w, const int h)
 {
-    static constexpr JoyAim g_dirs[] = {AIM_UP, AIM_DOWN, AIM_LEFT, AIM_RIGHT};
-    if (actor.isPlayerThere(actor.getAim()))
-    {
-        // apply health damages
-        addHealth(def.health);
-        if (def.ai & AI_STICKY)
-        {
-            return;
-        }
-    }
-    bool reverse = def.ai & AI_REVERSE;
-    JoyAim aim = actor.findNextDir(reverse);
-    if (aim != AIM_NONE)
-    {
-        shadowActorMove(actor, aim);
-        if (!(def.ai & AI_ROUND))
-        {
-            return;
-        }
-    }
-    for (uint8_t i = 0; i < std::size(g_dirs); ++i)
-    {
-        if (actor.getAim() != g_dirs[i] &&
-            actor.isPlayerThere(g_dirs[i]))
-        {
-            // apply health damages
-            addHealth(def.health);
-            if (def.ai & AI_FOCUS)
-            {
-                actor.setAim(g_dirs[i]);
-            }
-            break;
-        }
-    }
+    static constexpr JoyAim g_posts[4] = {AIM_UP, AIM_RIGHT,
+                                          AIM_DOWN, AIM_LEFT};
+    const size_t phase = static_cast<size_t>(
+        (ticks / PATROL_LEG_TICKS + origin.x * 3 + origin.y * 7) & 3);
+    const Pos step = CGame::translate(origin, g_posts[phase]);
+    Pos post{static_cast<int16_t>(origin.x + (step.x - origin.x) * PATROL_RADIUS),
+             static_cast<int16_t>(origin.y + (step.y - origin.y) * PATROL_RADIUS)};
+    post.x = static_cast<int16_t>(std::clamp<int>(post.x, 0, w - 1));
+    post.y = static_cast<int16_t>(std::clamp<int>(post.y, 0, h - 1));
+    return post;
 }
 
 void CGame::handleMonsterV3(CActor &actor, const TileDef &def, const uint32_t ticks)
@@ -593,7 +569,11 @@ void CGame::handleMonsterV3(CActor &actor, const TileDef &def, const uint32_t ti
         }
     }
 
-    if (actor.type() == TYPE_MONSTERV3)
+    // DO NOT REMOVE this type guard: it is load-bearing, not dead code.
+    // TYPE_MONSTER actors dispatched here must skip pathfinding/bullet
+    // spawning and fall through to the legacy wander tail below.
+    if (actor.type() == TYPE_MONSTERV3 ||
+        actor.type() == TYPE_GHOST)
     {
         int distance = actor.distance(m_player);
         if (distance < def.range)
@@ -625,6 +605,12 @@ void CGame::handleMonsterV3(CActor &actor, const TileDef &def, const uint32_t ti
         actor.clearPath();
     }
 
+    if (def.ai & AI_PATROL &&
+        actor.startPath(patrolPost(actor.origin(), ticks,
+                                   m_map.width(), m_map.height()),
+                        BossData::Path::LOS, -1))
+        return; // patrol stepped this tick; otherwise the wall-hug
+                // tail below runs today's code, unchanged
     bool reverse = def.ai & AI_REVERSE;
     JoyAim aim = actor.findNextDir(reverse);
     if (aim != AIM_NONE)
@@ -849,6 +835,7 @@ void CGame::blastRadius(const Pos &pos, const size_t radius, const int damage, s
                              actor.type() == TYPE_DRONE ||
                              actor.type() == TYPE_VAMPLANT ||
                              actor.type() == TYPE_MONSTERV3 ||
+                             actor.type() == TYPE_GHOST ||
                              actor.type() == TYPE_EGG)
                     {
                         // kill mob monsters
@@ -881,8 +868,7 @@ void CGame::blastRadius(const Pos &pos, const size_t radius, const int damage, s
                 // check if damage can occur
                 return type != BossData::HitBoxType::SPECIAL1 && p == bp.toPos();
             },
-                             [&bp, &bossDamage](const HitResult &)
-                             {
+                             [&bp, &bossDamage](const HitResult &) {
                                  // compute maximum damage
                                  bossDamage = std::max(bp.damage, bossDamage); //
                              });
@@ -953,6 +939,15 @@ void CGame::handleBullet(CActor &actor, const TileDef &def, const int i, const b
         if (isMoving)
             shadowActorMove(actor, aim);
     }
+
+    // A bullet facing the player detonates on contact instead of idling
+    // until its TTL runs out: CPath::followPath refuses the LOS bolt's
+    // final step onto the player's stamped cell (NoValidPath) and
+    // shadowActorMove refuses the straight-shot one; either way the aim
+    // carries the player direction, and the delete branch below deals
+    // the hit through the isPlayerThere case.
+    if (actor.isPlayerThere(aim))
+        isMoving = false;
 
     if (!isMoving || (actor.getTTL() == 0 && actor.algo() != BossData::Path::NONE))
     {

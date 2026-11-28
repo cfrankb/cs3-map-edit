@@ -27,6 +27,7 @@
 #include "events.h"
 #include "game_auto.h"
 #include "gamesfx.h"
+#include "bossdata.h"
 
 class CGameStats;
 class CMapArch;
@@ -287,7 +288,6 @@ private:
     const CGameStats &statsConst() const;
 
     // regular monsters (mob)
-    void handleMonster(CActor &actor, const TileDef &def);
     void handleMonsterV3(CActor &actor, const TileDef &def, const uint32_t ticks);
     void handleDrone(CActor &actor, const TileDef &def);
     void handleVamPlant(CActor &actor, const TileDef &def, std::vector<CActor> &newMonsters,
@@ -306,7 +306,7 @@ private:
     // boss
     CActor *spawnBullet(int x, int y, JoyAim aim, uint8_t tile);
     void handleBossPath(CBoss &boss);
-    bool handleBossBullet(CBoss &boss);
+    bool handleBossBullet(CBoss &boss, const bulletSpec_t &spec);
     void handleBossHitboxContact(CBoss &boss, uint32_t ticks);
 
     inline static CMap m_map;

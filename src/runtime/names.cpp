@@ -92,6 +92,15 @@ const NameValue kPaths[] = {
     _N(BFS),
     _N(LOS),
     _N(ASTAR_SMOOTH),
+    _N(DIJKSTRA),
+    _N(FLOWFIELD),
+    _N(THETASTAR),
+    _N(RAYCAST),
+    _N(RAYCAST_BULLET),
+    _N(ASTAR_BUDGET),
+    _N(GBFS),
+    _N(FLEE),
+    _N(ASTAR_SAFE),
 };
 
 const NameValue kTiles[] = {
@@ -207,7 +216,7 @@ const NameValue kTiles[] = {
     _N(TILES_VAMPLANT),
     _N(TILES_YAHOO),
     _N(TILES_YIGA),
-    _N(TILES_YELKILLER),
+    _N(TILES_GHOST),
     _N(TILES_WHTEWORM),
     _N(TILES_ETURTLE),
     _N(TILES_ZOMBIE),

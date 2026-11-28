@@ -711,7 +711,7 @@ void CGame::setMapArch(CMapArch *arch)
 
 bool CGame::isMonsterType(const uint8_t typeID) const
 {
-    static constexpr std::array<uint8_t, 10> monsterTypes = {
+    static constexpr std::array<uint8_t, 11> monsterTypes = {
         TYPE_MONSTER,
         TYPE_VAMPLANT,
         TYPE_DRONE,
@@ -722,6 +722,7 @@ bool CGame::isMonsterType(const uint8_t typeID) const
         TYPE_BARREL,
         TYPE_EGG,
         TYPE_MONSTERV3,
+        TYPE_GHOST,
     };
 
     for (size_t i = 0; i < monsterTypes.size(); ++i)
@@ -2321,11 +2322,12 @@ bool CGame::isOneTimeItem(const uint8_t tileID)
 
 bool CGame::shadowActorMove(CActor &actor, const JoyAim aim)
 {
-    // MONSTERV3 may target the player's stamped cell for pathfinding goal
-    // reachability (CActor::canMove), but must never stamp over the player's
-    // map identity: CActor::move() would carry the player's tile away with
-    // the monster.
-    if (actor.type() == TYPE_MONSTERV3)
+    // MONSTERV3 and bullets may target the player's stamped cell for
+    // pathfinding goal reachability (CActor::canMove), but must never stamp
+    // over the player's map identity: CActor::move() would carry the
+    // player's tile away with the actor. handleBullet detonates the bullet
+    // against the refused cell.
+    if (actor.type() == TYPE_MONSTERV3 || isBulletType(actor.type()))
     {
         const Pos dest = CGame::translate(actor.pos(), aim);
         if (m_map.isValid(dest.x, dest.y) &&
