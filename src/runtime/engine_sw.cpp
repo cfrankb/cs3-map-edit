@@ -501,6 +501,43 @@ void EngineSW::drawKeys(CFrame &bitmap)
         game.decKeyIndicators();
 }
 
+void EngineSW::flashScreen(CFrame &bitmap)
+{
+    uint32_t *px = bitmap.getRGB().data();
+    const int n = bitmap.width() * bitmap.height();
+    for (int i = 0; i < n; ++i)
+        if (px[i] & 0xffffff)
+            px[i] |= 0xffffff;
+}
+
+void EngineSW::plotLine(CFrame &bitmap, int x0, int y0, const int x1, const int y1, const Color color)
+{
+    auto dx = abs(x1 - x0);
+    auto sx = x0 < x1 ? 1 : -1;
+    auto dy = -abs(y1 - y0);
+    auto sy = y0 < y1 ? 1 : -1;
+    auto error = dx + dy;
+    while (true)
+    {
+        bitmap.at(x0, y0) = color;
+        auto e2 = 2 * error;
+        if (e2 >= dy)
+        {
+            if (x0 == x1)
+                break;
+            error += dy;
+            x0 += sx;
+        }
+        if (e2 <= dx)
+        {
+            if (y0 == y1)
+                break;
+            error += dx;
+            y0 += sy;
+        }
+    }
+}
+
 void EngineSW::drawScreen(CFrame &bitmap)
 {
     const CGame &game = *m_game;
@@ -601,6 +638,42 @@ void EngineSW::drawTimeout(CFrame &bitmap)
     }
 }
 
+// telegraph hint placeholder (no marker art yet): 25% red tint on the
+// target tile, drawn under the fx frame
+void EngineSW::tintTelegraphTile(CFrame &bitmap, const int tx, const int ty,
+                                 const int viewLeft, const int viewTop)
+{
+    int x = tx * TILE_SIZE - viewLeft;
+    int y = ty * TILE_SIZE - viewTop;
+    int w = TILE_SIZE;
+    int h = TILE_SIZE;
+    if (x < 0)
+    {
+        w += x;
+        x = 0;
+    }
+    if (y < 0)
+    {
+        h += y;
+        y = 0;
+    }
+    w = std::min(w, getWidth() - x);
+    h = std::min(h, getHeight() - y);
+    for (int py = y; py < y + h; ++py)
+    {
+        for (int px = x; px < x + w; ++px)
+        {
+            const uint32_t p = bitmap.at(px, py);
+            if ((p & 0xff000000) == 0)
+                continue; // keep transparent pixels clean
+            const uint32_t r = (((p >> 16) & 0xff) * 3 + 255) / 4;
+            const uint32_t g = (((p >> 8) & 0xff) * 3) / 4;
+            const uint32_t b = ((p & 0xff) * 3) / 4;
+            bitmap.at(px, py) = (p & 0xff000000) | (r << 16) | (g << 8) | b;
+        }
+    }
+}
+
 void EngineSW::drawFx(CFrame &bitmap, const bool front, const int viewLeft, const int viewTop)
 {
     if (!m_fxSheet)
@@ -644,6 +717,96 @@ void EngineSW::drawFx(CFrame &bitmap, const bool front, const int viewLeft, cons
             continue;
         drawTile(bitmap, x, y, *frame, rect);
     }
+}
+
+// main-layer tile routing: blank/special cases skip, TILES_ANNIE2 selects a
+// player frame (and applies hurt/mode tints), everything else is plain or
+// animated via the animator
+CFrame *EngineSW::tile2Frame(const uint16_t tileID, ColorMask &colorMask, std::unordered_map<uint32_t, uint32_t> *&colorMap)
+{
+    const CGame &game = *m_game;
+    CFrame *tile;
+    if (tileID == TILES_STOP || tileID == TILES_BLANK || m_ctx.m_animator->isSpecialCase(tileID))
+    {
+        // skip blank tiles and special cases
+        tile = nullptr;
+    }
+    else if (tileID == TILES_ANNIE2)
+    {
+        const uint8_t userID = game.getUserID();
+        const uint32_t userBaseFrame = PLAYER_TOTAL_FRAMES * userID;
+        const int aim = game.playerConst().getAim();
+        const CFrameSet &annie = *m_ctx.m_users;
+        if (!game.health())
+        {
+            tile = annie[INDEX_PLAYER_DEAD * PLAYER_FRAMES + m_ctx.m_playerFrameOffset + userBaseFrame];
+        }
+        else if (!game.goalCount() && game.isClosure())
+        {
+            tile = annie[static_cast<uint16_t>(AIM_DOWN) * PLAYER_FRAMES + m_ctx.m_playerFrameOffset + userBaseFrame];
+        }
+        else if (aim == AIM_DOWN && game.m_gameStats->get(S_IDLE_TIME) > IDLE_ACTIVATION)
+        {
+            const int idleTime = game.m_gameStats->get(S_IDLE_TIME);
+            const int idleFrame = PLAYER_IDLE_BASE + ((idleTime >> 4) & 3);
+            const int frame = idleTime & 0x08 ? idleFrame : static_cast<int>(PLAYER_DOWN_INDEX);
+            tile = annie[frame + userBaseFrame];
+        }
+        else if (game.m_gameStats->get(S_BOAT) != 0 && game.playerConst().getPU() == TILES_SWAMP)
+        {
+            tile = annie[PLAYER_BOAT_FRAME + userBaseFrame];
+        }
+        else
+        {
+            tile = annie[aim * PLAYER_FRAMES + m_ctx.m_playerFrameOffset + userBaseFrame];
+        }
+
+        const int hurtStage = game.statsConst().at(S_PLAYER_HURT);
+        if (hurtStage == CGame::HurtFlash)
+            colorMask = COLOR_ALL_WHITE;
+        else if (hurtStage == CGame::HurtInv)
+            colorMask = COLOR_INVERTED;
+        else if (hurtStage == CGame::HurtFaz)
+            colorMask = COLOR_FADE;
+        else
+            colorMask = COLOR_NOCHANGE;
+
+        if (m_game->isFrozen())
+        {
+            colorMask = COLOR_GRAYSCALE;
+        }
+        else if (m_game->hasExtraSpeed())
+        {
+            colorMap = &m_ctx.m_colormaps.sugarRush;
+        }
+        else if (m_game->isGodMode())
+        {
+            colorMap = &m_ctx.m_colormaps.godMode;
+        }
+        else if (m_game->isRageMode())
+        {
+            colorMap = &m_ctx.m_colormaps.rage;
+        }
+        else if (m_game->isPoisoned())
+        {
+            colorMap = &m_ctx.m_colormaps.poison;
+        }
+    }
+    else
+    {
+        const uint16_t j = m_ctx.m_animator->at(tileID);
+        if (j == CAnimator::NO_ANIMZ)
+        {
+            const CFrameSet &tiles = *m_tiles;
+            tile = tiles[tileID];
+        }
+        else
+        {
+            const CFrameSet &animz = *m_ctx.m_animz;
+            tile = animz[j];
+        }
+    }
+    return tile;
 }
 
 void EngineSW::drawViewPortDynamic(CFrame &bitmap)

@@ -28,7 +28,6 @@
 #include "game.h"
 #include "maparch.h"
 #include "animator.h"
-#include "chars.h"
 #include "recorder.h"
 #include "events.h"
 #include "states.h"
@@ -44,7 +43,6 @@
 #include "boss.h"
 #include "gamesfx.h"
 #include "tilesdefs.h"
-#include "layerdata.h"
 #include "animzdata.h"
 
 // Check windows
@@ -87,147 +85,6 @@ CGameMixin::~CGameMixin()
     // finalize/close an open recording and release m_recorderFile's IFile*
     // before member teardown (audit 85-87); safe when already stopped
     stopRecorder();
-}
-
-/**
- * @brief Draw String at screen coordonates (x,y)
- *
- * @param frame targe pixmap buffer
- * @param x x-pos
- * @param y y-pos
- * @param text null terminated string
- * @param color text color
- * @param bgcolor background color. use Clear for transparent
- * @param scaleX x-scalling factor for font
- * @param scaleY y-scalling factor for font
- */
-
-
-/**
- * @brief draw Rectangle into pixmap buffer
- *
- * @param frame target pixmap
- * @param rect rectangle
- * @param color color
- * @param fill fill ?
- */
-
-/**
- * @brief draw a tile into a pixmap buffer. this a special variant that can draw partial tiles and perform dynamic recoloring
- *
- * @param bitmap
- * @param x
- * @param y
- * @param tile
- * @param rect
- * @param colorMask
- * @param colorMap
- */
-
-
-/**
- * @brief draw a tile into pixmap buffer. this version is optimized for speed and can only draw complete tiles
- *
- * @param bitmap
- * @param x
- * @param y
- * @param tile
- * @param alpha
- * @param colorMask
- * @param colorMap
- */
-
-
-
-
-
-
-
-CFrame *CGameMixin::tile2Frame(const uint16_t tileID, ColorMask &colorMask, std::unordered_map<uint32_t, uint32_t> *&colorMap)
-{
-    const CGame &game = *m_game;
-    CFrame *tile;
-    if (tileID == TILES_STOP || tileID == TILES_BLANK || m_animator->isSpecialCase(tileID))
-    {
-        // skip blank tiles and special cases
-        tile = nullptr;
-    }
-    else if (tileID == TILES_ANNIE2)
-    {
-        const uint8_t userID = game.getUserID();
-        const uint32_t userBaseFrame = PLAYER_TOTAL_FRAMES * userID;
-        const int aim = game.playerConst().getAim();
-        const CFrameSet &annie = *m_users;
-        if (!game.health())
-        {
-            tile = annie[INDEX_PLAYER_DEAD * PLAYER_FRAMES + m_playerFrameOffset + userBaseFrame];
-        }
-        else if (!game.goalCount() && game.isClosure())
-        {
-            tile = annie[static_cast<uint16_t>(AIM_DOWN) * PLAYER_FRAMES + m_playerFrameOffset + userBaseFrame];
-        }
-        else if (aim == AIM_DOWN && game.m_gameStats->get(S_IDLE_TIME) > IDLE_ACTIVATION)
-        {
-            const int idleTime = game.m_gameStats->get(S_IDLE_TIME);
-            const int idleFrame = PLAYER_IDLE_BASE + ((idleTime >> 4) & 3);
-            const int frame = idleTime & 0x08 ? idleFrame : static_cast<int>(PLAYER_DOWN_INDEX);
-            tile = annie[frame + userBaseFrame];
-        }
-        else if (game.m_gameStats->get(S_BOAT) != 0 && game.playerConst().getPU() == TILES_SWAMP)
-        {
-            tile = annie[PLAYER_BOAT_FRAME + userBaseFrame];
-        }
-        else
-        {
-            tile = annie[aim * PLAYER_FRAMES + m_playerFrameOffset + userBaseFrame];
-        }
-
-        const int hurtStage = game.statsConst().at(S_PLAYER_HURT);
-        if (hurtStage == CGame::HurtFlash)
-            colorMask = COLOR_ALL_WHITE;
-        else if (hurtStage == CGame::HurtInv)
-            colorMask = COLOR_INVERTED;
-        else if (hurtStage == CGame::HurtFaz)
-            colorMask = COLOR_FADE;
-        else
-            colorMask = COLOR_NOCHANGE;
-
-        if (m_game->isFrozen())
-        {
-            colorMask = COLOR_GRAYSCALE;
-        }
-        else if (m_game->hasExtraSpeed())
-        {
-            colorMap = &m_colormaps.sugarRush;
-        }
-        else if (m_game->isGodMode())
-        {
-            colorMap = &m_colormaps.godMode;
-        }
-        else if (m_game->isRageMode())
-        {
-            colorMap = &m_colormaps.rage;
-        }
-        else if (m_game->isPoisoned())
-        {
-            colorMap = &m_colormaps.poison;
-        }
-    }
-    else
-    {
-        const uint16_t j = m_animator->at(tileID);
-        if (j == CAnimator::NO_ANIMZ)
-        {
-            const CFrameSet &tiles = *m_tiles;
-            tile = tiles[tileID];
-        }
-        else
-        {
-            const CFrameSet &animz = *m_animz;
-            tile = animz[j];
-        }
-    }
-    return tile;
 }
 
 void CGameMixin::gatherSprites(std::vector<sprite_t> &sprites, const cameraContext_t &context)
@@ -280,44 +137,8 @@ void CGameMixin::gatherSprites(std::vector<sprite_t> &sprites, const cameraConte
     }
 }
 
-// telegraph hint placeholder (no marker art yet): 25% red tint on the
-// target tile, drawn under the fx frame
-void CGameMixin::tintTelegraphTile(CFrame &bitmap, const int tx, const int ty,
-                                   const int viewLeft, const int viewTop)
-{
-    int x = tx * TILE_SIZE - viewLeft;
-    int y = ty * TILE_SIZE - viewTop;
-    int w = TILE_SIZE;
-    int h = TILE_SIZE;
-    if (x < 0)
-    {
-        w += x;
-        x = 0;
-    }
-    if (y < 0)
-    {
-        h += y;
-        y = 0;
-    }
-    w = std::min(w, getWidth() - x);
-    h = std::min(h, getHeight() - y);
-    for (int py = y; py < y + h; ++py)
-    {
-        for (int px = x; px < x + w; ++px)
-        {
-            const uint32_t p = bitmap.at(px, py);
-            if ((p & 0xff000000) == 0)
-                continue; // keep transparent pixels clean
-            const uint32_t r = (((p >> 16) & 0xff) * 3 + 255) / 4;
-            const uint32_t g = (((p >> 8) & 0xff) * 3) / 4;
-            const uint32_t b = ((p & 0xff) * 3) / 4;
-            bitmap.at(px, py) = (p & 0xff000000) | (r << 16) | (g << 8) | b;
-        }
-    }
-}
-
-
-
+// telegraph hint tint and the main-layer tile routing moved to EngineSW
+// (they render into the backend's bitmap).
 
 void CGameMixin::centerCamera()
 {
@@ -335,7 +156,6 @@ void CGameMixin::centerCamera()
     m_cy = my * 2;
     // (audit 1066: per-re-center LOGI spam removed)
 }
-
 
 void CGameMixin::mainLoop()
 {
@@ -760,8 +580,6 @@ int CGameMixin::rankUserScore()
     return i;
 }
 
-
-
 bool CGameMixin::handlePrompts()
 {
     auto result = m_prompt != PROMPT_NONE;
@@ -903,8 +721,7 @@ void CGameMixin::handleFunctionKeys_General(int k)
 
 bool CGameMixin::handleInputString(char *inputDest, const size_t limit)
 {
-    auto range = [](uint16_t keyCode, uint16_t start, uint16_t end)
-    {
+    auto range = [](uint16_t keyCode, uint16_t start, uint16_t end) {
         return keyCode >= start && keyCode <= end;
     };
 
@@ -1008,8 +825,7 @@ void CGameMixin::clearJoyStates()
 bool CGameMixin::read(IFile &sfile, std::string &name)
 {
     LOGI("Reading savegame");
-    auto readfile = [&sfile](auto ptr, auto size)
-    {
+    auto readfile = [&sfile](auto ptr, auto size) {
         return sfile.read(ptr, size) == 1;
     };
     if (!m_game->read(sfile))
@@ -1046,8 +862,7 @@ bool CGameMixin::read(IFile &sfile, std::string &name)
 
 bool CGameMixin::write(IFile &tfile, const std::string &name)
 {
-    auto writefile = [&tfile](auto ptr, auto size)
-    {
+    auto writefile = [&tfile](auto ptr, auto size) {
         return tfile.write(ptr, size) == 1;
     };
     m_game->write(tfile);
@@ -1072,7 +887,6 @@ bool CGameMixin::write(IFile &tfile, const std::string &name)
     return true;
 }
 
-
 void CGameMixin::setSkill(uint8_t skill)
 {
     m_game->setSkill(skill);
@@ -1081,16 +895,6 @@ void CGameMixin::setSkill(uint8_t skill)
 void CGameMixin::clearButtonStates()
 {
     memset(m_buttonState, 0, sizeof(m_buttonState));
-}
-
-
-void CGameMixin::flashScreen(CFrame &bitmap)
-{
-    uint32_t *px = bitmap.getRGB().data();
-    const int n = bitmap.width() * bitmap.height();
-    for (int i = 0; i < n; ++i)
-        if (px[i] & 0xffffff)
-            px[i] |= 0xffffff;
 }
 
 void CGameMixin::stopRecorder()
@@ -1142,39 +946,10 @@ void CGameMixin::playbackGame()
     m_recorder->start(&m_recorderFile, false);
 }
 
-void CGameMixin::plotLine(CFrame &bitmap, int x0, int y0, const int x1, const int y1, const Color color)
-{
-    auto dx = abs(x1 - x0);
-    auto sx = x0 < x1 ? 1 : -1;
-    auto dy = -abs(y1 - y0);
-    auto sy = y0 < y1 ? 1 : -1;
-    auto error = dx + dy;
-    while (true)
-    {
-        bitmap.at(x0, y0) = color;
-        auto e2 = 2 * error;
-        if (e2 >= dy)
-        {
-            if (x0 == x1)
-                break;
-            error += dy;
-            x0 += sx;
-        }
-        if (e2 <= dx)
-        {
-            if (y0 == y1)
-                break;
-            error += dx;
-            y0 += sy;
-        }
-    }
-}
-
 int CGameMixin::cameraSpeed() const
 {
     return std::max(m_game->playerSpeed() - 1, 1);
 }
-
 
 CGameMixin::message_t CGameMixin::getEventText(const int baseY)
 {
@@ -1414,13 +1189,6 @@ void CGameMixin::manageTimer()
 }
 
 /**
- * @brief Draw Sugar Meter and Sugar SFX
- *
- * @param bitmap
- * @param bx
- */
-
-/**
  * @brief Calculate Special Frame for Special Case Animations (Sprites)
  *
  * @param sprite
@@ -1477,20 +1245,6 @@ void CGameMixin::setHeight(int h)
 }
 
 /**
- * @brief Draw Player Health Bar
- *
- * @param bitmap
- * @param isPlayerHurt
- */
-
-/**
- * @brief Draw Top Line Status Bar Overlay on Game Screen
- *
- * @param bitmap
- * @param visualcues
- */
-
-/**
  * @brief Start Level Intro
  *
  * @param mode  MODE_INTRO, MODE_RESTART or MODE_TIMEOUT
@@ -1535,7 +1289,6 @@ void CGameMixin::initUI()
         m_ui.addButton(btn);
     }
 }
-
 
 int CGameMixin::whichButton(CGameUI &ui, int x, int y)
 {

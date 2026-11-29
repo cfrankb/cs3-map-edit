@@ -153,6 +153,13 @@ public:
     void drawUI(CFrame &bitmap, CGameUI &ui);
     void drawHelpScreen(CFrame &bitmap);
 
+    // pixel helpers moved from CGameMixin (they render; the mixin keeps no
+    // forwarders: their only callers live here and in the test oracles).
+    void flashScreen(CFrame &bitmap);
+    void plotLine(CFrame &bitmap, int x0, int y0, const int x1, const int y1, const Color color);
+    void tintTelegraphTile(CFrame &bitmap, const int tx, const int ty, const int viewLeft, const int viewTop);
+    CFrame *tile2Frame(const uint16_t tileID, ColorMask &colorMask, std::unordered_map<uint32_t, uint32_t> *&colorMap);
+
 protected:
     // the host-stashed CFrame (setSceneTarget) or our own frame
     CFrame &target()
@@ -190,10 +197,6 @@ protected:
     ;
 
     // drawing helpers that stayed in the mixin (helper membership rule)
-    CFrame *tile2Frame(const uint16_t tileID, ColorMask &colorMask, std::unordered_map<uint32_t, uint32_t> *&colorMap)
-    {
-        return m_ctx.tile2Frame(tileID, colorMask, colorMap);
-    }
     CFrame *calcSpecialFrame(const sprite_t &sprite)
     {
         return m_ctx.calcSpecialFrame(sprite);
@@ -201,14 +204,6 @@ protected:
     void gatherSprites(std::vector<sprite_t> &sprites, const cameraContext_t &context)
     {
         m_ctx.gatherSprites(sprites, context);
-    }
-    void flashScreen(CFrame &bitmap)
-    {
-        m_ctx.flashScreen(bitmap);
-    }
-    void tintTelegraphTile(CFrame &bitmap, int tx, int ty, int viewLeft, int viewTop)
-    {
-        m_ctx.tintTelegraphTile(bitmap, tx, ty, viewLeft, viewTop);
     }
     message_t getEventText(const int baseY)
     {

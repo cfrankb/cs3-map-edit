@@ -292,11 +292,8 @@ protected:
     bool m_quiet = false;
     std::mutex m_mutex;
 
-    // drawing helpers that stayed in the mixin (helper membership rule)
-    void flashScreen(CFrame &bitmap);
-    void tintTelegraphTile(CFrame &bitmap, int tx, int ty, int viewLeft, int viewTop);
-    void plotLine(CFrame &frame, int x0, int y0, const int x1, const int y1, const Color color);
-    CFrame *tile2Frame(const uint16_t tileID, ColorMask &colorMask, std::unordered_map<uint32_t, uint32_t> *&colorMap);
+    // drawing helpers that stayed in the mixin (helper membership rule);
+    // flashScreen/tintTelegraphTile/plotLine/tile2Frame moved to EngineSW
     CFrame *calcSpecialFrame(const sprite_t &sprite);
     void nextLevel();
     void restartLevel();
