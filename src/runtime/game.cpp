@@ -57,7 +57,7 @@ namespace GamePrivate
     // after the union split, see actor.h); old saves are rejected.
     // extended fx section added (m_fx save block after the sfx block);
     // old saves are rejected by the version gate (spec N3).
-    constexpr uint32_t ENGINE_VERSION = (0x0200 << 16) + 0x0012;
+    constexpr uint32_t ENGINE_VERSION = (0x0200 << 16) + 0x0013; // + CActor::m_tileID (identity detach P0); old saves rejected.
     constexpr const char GAME_SIGNATURE[]{'C', 'S', '3', 'b'};
     // Minimum on-disk bytes of one saved monster/boss record: the fixed
     // serialized fields plus at least one path-tag byte (CActor common
@@ -540,6 +540,7 @@ bool CGame::loadLevel(const GameMode mode)
     if (!m_quiet)
         LOGI("Player at: %d %d", pos.x, pos.y);
     m_player = CActor(pos, TYPE_PLAYER, AIM_DOWN);
+    m_player.setTileID(TILES_ANNIE2); // player identity detaches from the stamp (P0)
     m_diamonds = states.hasU(MAP_GOAL) ? states.getU(MAP_GOAL) : m_map.count(TILES_DIAMOND);
     resetKeys();
     m_health = DEFAULT_HEALTH;
@@ -755,6 +756,7 @@ bool CGame::spawnMonsters()
                 CActor &actor = isPushable(def.type) ? m_monsters.emplace_back(CActor(x, y, def.type, JoyAim::AIM_NONE))
                                                      : m_monsters.emplace_back(CActor(x, y, def.type));
                 actor.setAttr(attr);
+                actor.setTileID(c); // identity detaches from the stamp (P0)
             }
         }
     }
@@ -767,6 +769,8 @@ bool CGame::spawnMonsters()
         {
             const JoyAim aim = attr < ATTR_CRUSHERH_MIN ? AIM_UP : AIM_LEFT;
             m_monsters.emplace_back(CActor(pos, attr, aim));
+            // crusher identity is its cell stamp (idles/crushers re-stamp it)
+            m_monsters.back().setTileID(m_map.at(pos.x, pos.y));
             removed.emplace_back(pos);
         }
         else if (RANGE(attr, ATTR_BOSS_MIN, ATTR_BOSS_MAX))

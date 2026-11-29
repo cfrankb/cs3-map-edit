@@ -84,6 +84,7 @@ void CGame::manageSpawns(const uint32_t ticks)
             const uint16_t pu = m_map.at(spawn.x, spawn.y);
             CActor actor(spawn.x, spawn.y, def.type, JoyAim::AIM_NONE);
             actor.setPU(pu);
+            actor.setTileID(spawn.tileID); // identity travels with the actor (P0)
 
             m_map.set(spawn.x, spawn.y, spawn.tileID);
             m_monsters.emplace_back(std::move(actor));
@@ -109,6 +110,7 @@ CActor *CGame::spawnBullet(int x, int y, JoyAim aim, uint8_t tile)
     const uint16_t pu = m_map.at(x, y);
     CActor actor(x, y, def.type, aim);
     actor.setPU(pu);
+    actor.setTileID(tile); // identity travels with the actor (P0)
     const TileDef &defPU = getTileDef(pu);
     if (defPU.type == TYPE_BACKGROUND || defPU.type == TYPE_STOP)
     {
@@ -683,6 +685,7 @@ void CGame::handleVamPlant(CActor &actor, const TileDef &def, std::vector<CActor
         {
             m_map.set(p.x, p.y, TILES_VAMPLANT);
             newMonsters.emplace_back(CActor(p.x, p.y, TYPE_VAMPLANT));
+            newMonsters.back().setTileID(TILES_VAMPLANT); // identity travels with the actor (P0)
             break;
         }
         else if (defT.type == TYPE_MONSTER ||
@@ -697,6 +700,7 @@ void CGame::handleVamPlant(CActor &actor, const TileDef &def, std::vector<CActor
             CActor &m = m_monsters[j];
             m.setType(TYPE_VAMPLANT);
             m_map.set(p.x, p.y, TILES_VAMPLANT);
+            m.setTileID(TILES_VAMPLANT); // conversion restamps the cell; identity follows (P0)
             break;
         }
     }
@@ -896,6 +900,7 @@ void CGame::handleEgg(CActor &actor, const TileDef &def)
         actor.setAim(AIM_UP);
         actor.setAlgo(td.path);
         m_map.set(actor.x(), actor.y(), tileID);
+        actor.setTileID(tileID); // hatched identity detaches from the stamp (P0)
     }
 }
 

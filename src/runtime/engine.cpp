@@ -1,0 +1,676 @@
+/*
+    cs3-runtime-sdl
+    Copyright (C) 2025 Francois Blanchette
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+#include "engine.h"
+#include <cstdio>
+#include "menu.h"
+#include "map.h"
+#include "game.h"
+#include "gamesfx.h"
+#include "gamestats.h"
+#include "statedata.h"
+#include "attr.h"
+#include "strhelper.h"
+#include "states.h"
+#include "menumanager.h"
+#include "chars.h"
+#include <cstring>
+#include "gamemixin.h"
+#include "theme.h"
+
+namespace Engine_Private
+{
+    constexpr const int FONT_SIZE = 8;
+}
+
+using namespace Engine_Private;
+
+////////////////////////////////////////////////////////////////////
+
+CGameUI *Engine::virtualKeyboard()
+{
+    if (!m_virtualKeyboard)
+    {
+        m_virtualKeyboard = std::make_unique<CGameUI>();
+        initVirtualKeyboard();
+    }
+    return m_virtualKeyboard.get();
+}
+
+void Engine::drawPreScreen()
+{
+    const char t[] = "CLICK TO START";
+    const int x = (getWidth() - strlen(t) * FONT_SIZE) / 2;
+    const int y = (getHeight() - FONT_SIZE) / 2;
+    drawFont(x, y, t, WHITE, 1, 1);
+}
+
+void Engine::drawLevelIntro()
+{
+    const int mode = m_game->mode();
+    char t[32];
+    switch (mode)
+    {
+    case CGame::MODE_LEVEL_INTRO:
+        snprintf(t, sizeof(t), "LEVEL %.2d", m_game->level() + 1);
+        break;
+    case CGame::MODE_RESTART:
+        if (m_game->lives() > 1)
+        {
+            snprintf(t, sizeof(t), "LIVES LEFT %.2d", m_game->lives());
+        }
+        else
+        {
+            strncpy(t, "LAST LIFE !", sizeof(t));
+        }
+        break;
+    case CGame::MODE_GAMEOVER:
+        strncpy(t, "GAME OVER", sizeof(t));
+        break;
+    case CGame::MODE_TIMEOUT:
+        strncpy(t, "OUT OF TIME", sizeof(t));
+        break;
+    case CGame::MODE_CHUTE:
+        snprintf(t, sizeof(t), "DROP TO LEVEL %.2d", m_game->level() + 1);
+        break;
+    default:
+        t[0] = '\0';
+    };
+
+    const int x = (getWidth() - strlen(t) * 2 * FONT_SIZE) / 2;
+    const int y = (getHeight() - FONT_SIZE * 2) / 2;
+    drawFont(x, y, t, YELLOW, 2, 2);
+
+    if (mode == CGame::MODE_LEVEL_INTRO || mode == CGame::MODE_CHUTE)
+    {
+        const char *t = m_game->getMap().title();
+        const int x = (getWidth() - strlen(t) * FONT_SIZE) / 2;
+        drawFont(x, y + 3 * FONT_SIZE, t, WHITE);
+    }
+
+    if (mode != CGame::MODE_GAMEOVER && getWidth() >= MIN_WIDTH_FULL)
+    {
+        const char *hint = m_game->getHintText();
+        const int x = (getWidth() - strlen(hint) * FONT_SIZE) / 2;
+        const int y = getHeight() - FONT_SIZE * 4;
+        drawFont(x, y, hint, CYAN);
+    }
+
+    // TODO: revisit
+    // m_currentEvent = EVENT_NONE;
+    // m_timer = TICK_RATE;
+}
+
+void Engine::drawTest()
+{
+    drawFont(16, 16, "COMING SOON 2026", YELLOW, 2, 2);
+}
+
+void Engine::drawSkillMenu()
+{
+    const int baseY = (getHeight() - m_menus->get(MENUID_USERS)->height()) / 2;
+    const char *t = "GAME DIFFICULTY";
+    int x = (getWidth() - strlen(t) * FONT_SIZE * 2) / 2;
+    drawFont(x, baseY - 32, t, GRAY, 2, 2);
+    drawMenu(*m_menus->get(MENUID_SKILLS), -1, baseY);
+}
+
+/**
+ * @brief Draw Post Level Summary
+ */
+void Engine::drawLevelSummary()
+{
+    struct Text
+    {
+        std::string text;
+        Color color;
+        int scaleX;
+        int scaleY;
+    };
+    std::vector<Text> listStr;
+    char tmp[128];
+    snprintf(tmp, sizeof(tmp), "LEVEL %.2d COMPLETED", m_game->level() + 1);
+    if (getWidth() < MIN_WIDTH_FULL)
+        listStr.emplace_back(Text{tmp, YELLOW, 1, 2});
+    else
+        listStr.emplace_back(Text{tmp, YELLOW, 2, 2});
+    snprintf(tmp, sizeof(tmp), "Fruits Collected: %d %%", m_summary.ppFruits);
+    listStr.emplace_back(Text{tmp, PINK, 1, 2});
+    snprintf(tmp, sizeof(tmp), "Treasures Collected: %d %%", m_summary.ppBonuses);
+    listStr.emplace_back(Text{tmp, ORANGE, 1, 2});
+    snprintf(tmp, sizeof(tmp), "Secrets: %d %%", m_summary.ppSecrets);
+    listStr.emplace_back(Text{tmp, GREEN, 1, 2});
+    snprintf(tmp, sizeof(tmp), "Time Taken: %.2d:%.2d", m_summary.timeTaken / 60, m_summary.timeTaken % 60);
+    listStr.emplace_back(Text{tmp, CYAN, 1, 2});
+
+    if (m_state.m_countdown == 0 && ((m_ticks >> 3) & 1))
+    {
+        listStr.emplace_back(Text{"", BLACK, 1, 2});
+        listStr.emplace_back(Text{"PRESS SPACE TO CONTINUE", LIGHTGRAY, 1, 2});
+    }
+    else
+    {
+        listStr.emplace_back(Text{"", BLACK, 1, 2});
+        listStr.emplace_back(Text{"", BLACK, 1, 2});
+    }
+
+    int height = 0;
+    for (const auto &item : listStr)
+    {
+        height += FONT_SIZE * item.scaleY + FONT_SIZE;
+    }
+
+    int y = (getHeight() - height) / 2;
+    for (const auto &item : listStr)
+    {
+        const auto &str = item.text;
+        const int x = (getWidth() - str.length() * FONT_SIZE * item.scaleX) / 2;
+        drawFont(x, y, str.c_str(), item.color, item.scaleX, item.scaleY);
+        y += FONT_SIZE * item.scaleY + FONT_SIZE;
+    }
+}
+
+/**
+ * @brief Initialize Post Level Summary Screen Data
+ *
+ */
+void Engine::initLevelSummary()
+{
+    CGame &game = *m_game;
+    const MapReport &report0 = game.originalMapReport();
+    const MapReport report1 = game.currentMapReport();
+    m_summary.ppFruits = report0.fruits ? 100 * (report0.fruits - report1.fruits) / report0.fruits : 100;
+    m_summary.ppBonuses = report0.bonuses ? 100 * (report0.bonuses - report1.bonuses) / report0.bonuses : 100;
+    m_summary.ppSecrets = report0.secrets ? 100 * (report0.secrets - report1.secrets) / report0.secrets : 100;
+    m_summary.timeTaken = game.timeTaken();
+}
+
+/**
+ * @brief Draw User Selection Screen
+ *
+ * @param bitmap
+ */
+void Engine::drawUserMenu()
+{
+    int baseY = (getHeight() - m_menus->get(MENUID_USERS)->height()) / 2;
+    drawFont(32, baseY - 32, "SELECT DIAMOND HUNTER", GRAY, 1, 2);
+    drawMenu(*m_menus->get(MENUID_USERS), 48, baseY);
+}
+
+void Engine::drawScores()
+{
+    int scaleX = 2;
+    int scaleY = 2;
+
+    int fullWidth = SCALE2X * getWidth();
+    if (fullWidth > 900)
+    {
+        scaleX = 4;
+    }
+    else if (fullWidth > 640)
+    {
+        scaleX = 3;
+    }
+
+    scaleY = 2;
+    char t[50];
+    int y = 1;
+
+    const bool is4_3 = (getWidth() * 3 == getHeight() * 4);
+    const int headerScaleX = is4_3 ? scaleX : scaleX / 2;
+    const int headerScaleY = is4_3 ? scaleY : scaleY / 2;
+
+    snprintf(t, sizeof(t), "HALL OF HEROES");
+    int x = (getWidth() - strlen(t) * headerScaleX * FONT_SIZE) / 2;
+    drawFont(x, y * FONT_SIZE, t, WHITE, headerScaleX, headerScaleY);
+    y += headerScaleY;
+    snprintf(t, sizeof(t), "%s", std::string(strlen(t), '=').c_str());
+    x = (getWidth() - strlen(t) * headerScaleX * FONT_SIZE) / 2;
+    drawFont(x, y * FONT_SIZE, t, WHITE, headerScaleX, headerScaleY);
+    y += headerScaleY + 1;
+
+    // At non-4:3, use smaller scale for scores too
+    const int scoreScaleX = is4_3 ? scaleX / 2 : std::max(1, scaleX / 4);
+    const int scoreScaleY = is4_3 ? scaleY / 2 : std::max(1, scaleY / 4);
+
+    CGameMixin *mixin = m_gameMixin;
+    for (int i = 0; i < static_cast<int>(MAX_SCORES); ++i)
+    {
+        Color color = i & INTERLINES ? LIGHTGRAY : DARKGRAY;
+        if (mixin->recordScore() && mixin->scoreRank() == i)
+        {
+            color = YELLOW;
+        }
+        else if (mixin->scoreRank() == i)
+        {
+            color = CYAN;
+        }
+
+        const auto &hiScore = mixin->getHiScoreAtIndex(i);
+        bool showCaret = (color == YELLOW) && (m_ticks & CARET_SPEED);
+        snprintf(t, sizeof(t), " %.8d %.2d %.16s%c",
+                 hiScore.score,
+                 hiScore.level,
+                 hiScore.name,
+                 showCaret ? CHARS_CARET - CHARS_CUSTOM + CHARS_CUSTOM_BASE + ' ' : '\0');
+        drawFont(1, y * FONT_SIZE, t, color, scoreScaleX, scoreScaleY);
+        y += scoreScaleY;
+    }
+
+    y += scoreScaleY;
+    if (mixin->scoreRank() == INVALID)
+    {
+        snprintf(t, sizeof(t), " SORRY, YOU DIDN'T QUALIFY.");
+        drawFont(0, y * FONT_SIZE, t, YELLOW, scoreScaleX, scoreScaleY);
+    }
+    else if (mixin->recordScore())
+    {
+        snprintf(t, sizeof(t), "PLEASE TYPE YOUR NAME AND PRESS ENTER.");
+        x = (getWidth() - strlen(t) * FONT_SIZE) / 2;
+        drawFont(x, y++ * FONT_SIZE, t, YELLOW, scoreScaleX, scoreScaleY);
+    }
+}
+
+void Engine::drawHelpScreen()
+{
+    auto &helpText = m_gameMixin->helptext();
+    int y = 0;
+    for (size_t i = 0; i < helpText.size(); ++i)
+    {
+        const char *p = helpText[i].c_str();
+        int x = 0;
+        Color color = WHITE;
+        if (p[0] == '~')
+        {
+            ++p;
+            color = YELLOW;
+        }
+        else if (p[0] == '!')
+        {
+            ++p;
+            x = (getWidth() - strlen(p) * FONT_SIZE) / 2;
+        }
+        drawFont(x, y * FONT_SIZE, p, color);
+        ++y;
+    }
+}
+
+/**
+ * @brief Draw Ootion Menu
+ */
+void Engine::drawOptions()
+{
+    CMenu &menu = *m_menus->get(MENUID_OPTIONMENU);
+    const int menuBaseY = 32;
+    drawMenu(menu, 48, menuBaseY);
+}
+
+//////////////////////////////////////////////////////////////////////////
+
+void Engine::resizeGameMenu()
+{
+    CMenu &menu = *m_menus->get(MENUID_GAMEMENU);
+
+    int width = getWidth() * SCALE2X;
+    if (width > 1024)
+    {
+        menu.setScaleX(4);
+        menu.setScaleY(3);
+    }
+    else if (width > 800)
+    {
+        menu.setScaleX(3);
+        menu.setScaleY(3);
+    }
+    else if (width >= static_cast<int>(MIN_WIDTH_FULL) * static_cast<int>(SCALE2X))
+    {
+        menu.setScaleX(2);
+        menu.setScaleY(2);
+    }
+    else
+    {
+        menu.setScaleX(1);
+        menu.setScaleY(2);
+    }
+}
+
+void Engine::gatherSprites(std::vector<sprite_t> &sprites, const cameraContext_t &context)
+{
+    CGame &game = *m_game;
+    CMap *map = &m_game->getMap();
+    const int maxRows = getHeight() / TILE_SIZE;
+    const int maxCols = getWidth() / TILE_SIZE;
+    const int rows = std::min(maxRows, map->height());
+    const int cols = std::min(maxCols, map->width());
+    const int &mx = context.mx;
+    const int &ox = context.ox;
+    const int &my = context.my;
+    const int &oy = context.oy;
+    const std::vector<CActor> &monsters = game.getMonsters();
+    for (const auto &monster : monsters)
+    {
+        const uint8_t &tileID = map->at(monster.x(), monster.y());
+        if (monster.isWithin(mx, my, mx + cols + ox, my + rows + oy) &&
+            m_animator->isSpecialCase(tileID))
+        {
+            const Pos pos = monster.pos();
+            const uint8_t attr = map->getAttr(pos.x, pos.y);
+            sprites.emplace_back(
+                sprite_t{
+                    .x = monster.x(),
+                    .y = monster.y(),
+                    .tileID = tileID,
+                    .aim = monster.getAim(),
+                    .attr = attr,
+                    .frame = monster.frame(),
+                });
+        }
+    }
+
+    const std::vector<sfx_t> &sfxAll = m_game->getSfx();
+    for (const auto &sfx : sfxAll)
+    {
+        if (sfx.isWithin(mx, my, mx + cols + ox, my + rows + oy))
+        {
+            sprites.emplace_back(sprite_t{
+                .x = sfx.x,
+                .y = sfx.y,
+                .tileID = sfx.sfxID,
+                .aim = AIM_NONE,
+                .attr = 0,
+                .frame = 0,
+            });
+        }
+    }
+}
+
+Engine::message_t Engine::getEventText(const int baseY)
+{
+    if (m_state.m_currentEvent == EVENT_SECRET)
+    {
+        return {
+            .scaleX = 2,
+            .scaleY = 1,
+            .baseY = baseY,
+            .color = CYAN,
+            .lines{"SECRET !"},
+        };
+    }
+    else if (m_state.m_currentEvent == EVENT_PASSAGE)
+    {
+        return {
+            .scaleX = 2,
+            .scaleY = 1,
+            .baseY = baseY,
+            .color = LIGHTGRAY,
+            .lines{"PASSAGE"},
+        };
+    }
+    else if (m_state.m_currentEvent == EVENT_EXTRA_LIFE)
+    {
+        return {
+            .scaleX = 2,
+            .scaleY = 1,
+            .baseY = baseY,
+            .color = GREEN,
+            .lines{"EXTRA LIFE"},
+        };
+    }
+    else if (m_state.m_currentEvent == EVENT_SUGAR_RUSH)
+    {
+        Color color;
+        if ((m_ticks >> 3) & 1)
+            color = LIME;
+        else
+            color = ORANGE;
+        return {
+            .scaleX = 2,
+            .scaleY = 2,
+            .baseY = baseY,
+            .color = color,
+            .lines{"SUGAR RUSH"},
+        };
+    }
+    else if (m_state.m_currentEvent == EVENT_GOD_MODE)
+    {
+        return {
+            .scaleX = 2,
+            .scaleY = 1,
+            .baseY = baseY,
+            .color = BLACK,
+            .lines{"GOD MODE!"},
+        };
+    }
+    else if (m_state.m_currentEvent == EVENT_SUGAR)
+    {
+        char tmp[40];
+        // const auto sugarLevel = m_game->stats().get(S_SUGAR_LEVEL);
+        snprintf(tmp, sizeof(tmp), "YUMMY %d/%d", m_game->sugar(), CGame::MAX_SUGAR_RUSH_LEVEL);
+        return {
+            .scaleX = 2,
+            .scaleY = 1,
+            .baseY = baseY,
+            .color = PURPLE,
+            .lines{tmp},
+        };
+    }
+    else if (RANGE(m_state.m_currentEvent, MSG0, MSGF))
+    {
+        const std::string tmp = m_game->getMap().states().getS(m_state.m_currentEvent);
+        const auto list = split(tmp, '\n');
+        const std::string &line1 = list.size() > 0 ? list[0] : "";
+        const std::string &line2 = list.size() > 1 ? list[1] : "";
+        const std::string &line3 = list.size() > 2 ? list[2] : "";
+        const int y = list.size() == 0 ? baseY - 14 : baseY + -8 * (std::min(list.size(), (size_t)3));
+        return {
+            .scaleX = 1,
+            .scaleY = 1,
+            .baseY = y,
+            .color = DARKGRAY,
+            .lines{line1, line2, line3},
+        };
+    }
+    else if (m_state.m_currentEvent == EVENT_RAGE)
+    {
+        return {
+            .scaleX = 2,
+            .scaleY = 1,
+            .baseY = baseY,
+            .color = DARKORANGE,
+            .lines{"RAGE !!!"},
+        };
+    }
+    else if (m_state.m_currentEvent == EVENT_FREEZE)
+    {
+        return {
+            .scaleX = 2,
+            .scaleY = 1,
+            .baseY = baseY,
+            .color = WHITE,
+            .lines{"FREEZE TRAP"},
+        };
+    }
+    else if (m_state.m_currentEvent == EVENT_TRAP)
+    {
+        return {
+            .scaleX = 2,
+            .scaleY = 1,
+            .baseY = baseY,
+            .color = RED,
+            .lines{"TRAP"},
+        };
+    }
+    else if (m_state.m_currentEvent == EVENT_EXIT_OPENED)
+    {
+        const char *text = (m_ticks >> 3) & 1 ? "EXIT DOOR IS OPENED" : "";
+        return {
+            .scaleX = 2,
+            .scaleY = 1,
+            .baseY = baseY - (int)TILE_SIZE,
+            .color = SEAGREEN,
+            .lines{text},
+        };
+    }
+    else if (m_state.m_currentEvent == EVENT_SHIELD)
+    {
+        char tmp[40];
+        snprintf(tmp, sizeof(tmp), "SHIELD %d%%", 25 * m_game->stats().get(S_SHIELD));
+        return {
+            .scaleX = 2,
+            .scaleY = 1,
+            .baseY = baseY,
+            .color = LIME,
+            .lines{tmp},
+        };
+    }
+    else if (m_state.m_currentEvent == EVENT_BOAT)
+    {
+        return {
+            .scaleX = 2,
+            .scaleY = 1,
+            .baseY = baseY,
+            .color = BROWN,
+            .lines{"BOAT FOUND"},
+        };
+    }
+    else if (m_state.m_currentEvent == EVENT_POISON)
+    {
+        return {
+            .scaleX = 2,
+            .scaleY = 1,
+            .baseY = baseY,
+            .color = BLUEVIOLET,
+            .lines{"POISON TRAP"},
+        };
+    }
+    else
+    {
+        LOGW("unhandled event type: 0x%.2x", m_state.m_currentEvent);
+        return message_t{};
+    }
+}
+
+void Engine::drawVirtualKeyboard(const std::string &title, std::string &buffer)
+{
+    const int scaleX = 2;
+    const int scaleY = 2;
+    CGameUI &ui = *virtualKeyboard();
+    const char end = (m_ticks >> 4) & 1 ? (char)CHARS_CARET : ' ';
+    drawUI(ui);
+    std::string t = title;
+    int x = (getWidth() - t.length() * FONT_SIZE * scaleX) / 2;
+    drawFont(x, FONT_SIZE, t.c_str(), LIGHTGRAY, scaleX, scaleY);
+    t = buffer + end;
+    x = (getWidth() - t.length() * FONT_SIZE * scaleX) / 2;
+    drawFont(x, 48, t.c_str(), YELLOW, scaleX, scaleY);
+}
+
+void Engine::drawUI(CGameUI &ui)
+{
+    const int baseX = getWidth() - ui.width() - ui.margin();
+    const int baseY = getWidth() - ui.height() - ui.margin();
+    for (const auto &btn : ui.buttons())
+    {
+        int x = baseX + btn.x;
+        int y = baseY + btn.y;
+        drawRect(rect_t{.x = baseX + btn.x, .y = baseY + btn.y, .width = btn.width, .height = btn.height}, static_cast<Color>(btn.color), true);
+        drawFont(x, y, btn.text.c_str(), BLACK, 2, 2);
+        drawRect(rect_t{.x = baseX + btn.x, .y = baseY + btn.y, .width = btn.width, .height = btn.height}, RED, false);
+    }
+}
+
+void Engine::initVirtualKeyboard()
+{
+    const int BTN_SIZE = 16;
+    const int BTN_PADDING = 4;
+    const int rowSize = 12;
+    CGameUI &ui = *m_virtualKeyboard;
+    ui.setMargin(FONT_SIZE);
+    const char chars[]{
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        "0123456789"
+        ".,/@$%^&*!"};
+
+    int i = 0;
+    for (const char &c : chars)
+    {
+        if (c == '\0')
+            break;
+        char t[2];
+        t[0] = c;
+        t[1] = '\0';
+        const int row = i / rowSize;
+        const int col = i % rowSize;
+        button_t button{
+            c,
+            col * (BTN_SIZE + BTN_PADDING),
+            row * (BTN_SIZE + BTN_PADDING),
+            BTN_SIZE,
+            BTN_SIZE,
+            t,
+            WHITE,
+        };
+        ui.addButton(button);
+        ++i;
+    }
+    std::vector<const char *> keys = {
+        "SPACE", "BKSP", "ENTER"};
+    const char id[] = {VK_SPACE, VK_BACKSPACE, VK_ENTER};
+    int x = 0;
+    const int y = ui.height() + BTN_PADDING * 2;
+    i = 0;
+    for (const auto &key : keys)
+    {
+        int width = FONT_SIZE * 2 * strlen(key);
+        button_t button{
+            id[i],
+            x,
+            y,
+            width,
+            BTN_SIZE,
+            key,
+            WHITE};
+        x += width + BTN_PADDING;
+        ui.addButton(button);
+        ++i;
+    }
+}
+
+/**
+ * @brief Draw titlescreen
+ *
+ * @param bitmap
+ */
+void Engine::drawTitleScreen(const char *scroll)
+{
+    const int offsetY = 12;
+    int _ = drawTitlePix(offsetY);
+    // const int baseY = 2 * offsetY + titleHeigth;
+    if (m_menus->isMenuActive(MENUID_MAINMENU))
+    {
+        fazeScreen(128);
+        CMenu &menu = *m_menus->get(MENUID_MAINMENU);
+        int menuBaseY = 100 - 8;
+        if (getWidth() * 2 > 800)
+        {
+            menuBaseY += 32;
+        }
+        drawMenu(menu, -1, menuBaseY);
+    }
+    drawFont(0 + 2, getHeight() - FONT_SIZE * 2 + 2, scroll, BLACK);
+    drawFont(0, getHeight() - FONT_SIZE * 2, scroll, MENU_COLOR_ITEM_SELECTED);
+}

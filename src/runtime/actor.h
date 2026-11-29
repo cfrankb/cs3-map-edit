@@ -70,6 +70,17 @@ public:
     }
     uint16_t getPU() const;
     void setPU(const uint16_t c);
+    // actor's own tile identity (exploration plan P0: identity detaches
+    // from the map stamp into the actor). Populated at spawn/load; the
+    // wire record carries it (ENGINE_VERSION 0x02000013).
+    inline uint16_t tileID() const
+    {
+        return m_tileID;
+    }
+    inline void setTileID(const uint16_t tileID)
+    {
+        m_tileID = tileID;
+    }
     /**
      * @brief Move the actor only -- does NOT touch the map
      *
@@ -166,6 +177,9 @@ private:
     // model, see move()). Never derive actor identity (TileDef, AI flags)
     // from m_pu.
     uint16_t m_pu = 0;
+    // the actor's own tile identity (P0 identity detach); 0 until a spawn
+    // site supplies it. Distinct from m_pu (ground under the actor).
+    uint16_t m_tileID = 0;
     uint8_t m_attr = 0;
     int32_t m_ttl = 0;
     Pos m_origin = {};

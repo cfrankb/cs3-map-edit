@@ -3,6 +3,8 @@
 
 #include <QTimer>
 #include <QDialog>
+#include <memory>
+#include "runtime/engine_sw.h"
 #include "runtime/gamemixin.h"
 
 class CMapFile;
@@ -29,6 +31,7 @@ protected slots:
 private:
     QTimer m_timer;
     Ui::CDlgTest *ui;
+    std::unique_ptr<EngineSW> m_scene; // renderer split Step 6
     void keyPressEvent(QKeyEvent *event) override;
     void keyReleaseEvent(QKeyEvent *event) override;
     void paintEvent(QPaintEvent *) override;
@@ -36,7 +39,6 @@ private:
     void loadColorMaps();
     void sanityTest() override;
     void setZoom(bool zoom) override;
-    void drawHelpScreen(CFrame &) override {}
     bool loadScores() override { return true; }
     bool saveScores() override { return true; }
     void stopMusic() override {}

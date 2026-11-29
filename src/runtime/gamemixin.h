@@ -28,6 +28,7 @@
 #include <unordered_map>
 #include <mutex>
 #include "colormap.h"
+#include "engine.h"
 #include "game.h"
 #include "gameui.h"
 #include "rect.h"
@@ -42,9 +43,12 @@ class CMapArch;
 class CAnimator;
 class IMusic;
 class CRecorder;
+class EngineSW;
 
 class CGameMixin
 {
+    friend class EngineSW;
+
 public:
     explicit CGameMixin();
     virtual ~CGameMixin();
@@ -59,10 +63,10 @@ public:
 #ifdef USE_QFILE
 protected slots:
 #else
-// non-Qt build: without a label these members silently inherit the
-// preceding `public:`. Explicit here — and the divergence from the Qt
-// branch (protected slots) is load-bearing: engine.cpp calls these
-// from outside the class. See gamemixin.audit.md USE_QFILE finding.
+    // non-Qt build: without a label these members silently inherit the
+    // preceding `public:`. Explicit here — and the divergence from the Qt
+    // branch (protected slots) is load-bearing: engine.cpp calls these
+    // from outside the class. See gamemixin.audit.md USE_QFILE finding.
 public:
 #endif
     virtual void mainLoop();
@@ -71,6 +75,7 @@ public:
     virtual void load() = 0;
     void setQuiet(bool state);
 
+public:
     enum
     {
         MAX_NAME_LENGTH = 16
@@ -90,53 +95,46 @@ public:
     std::vector<std::string> &helptext() { return m_helptext; }
 
 protected:
-    enum : uint32_t
-    {
-        TICK_RATE = 24, // 1s
-        KEY_PRESSED = 1,
-        KEY_RELEASED = 0,
-        BUTTON_PRESSED = 1,
-        BUTTON_RELEASED = 0,
-        INTRO_DELAY = 3 * TICK_RATE,
-        HISCORE_DELAY = 5 * TICK_RATE,
-        EVENT_COUNTDOWN_DELAY = TICK_RATE,
-        MSG_COUNTDOWN_DELAY = 6 * TICK_RATE,
-        TRAP_MSG_COUNTDOWN_DELAY = 2 * TICK_RATE,
-        TILE_SIZE = 16,
-        COUNTDOWN_INTRO = 1,
-        COUNTDOWN_RESTART = 2,
-        GAME_MENU_COOLDOWN = 10,
-        FONT_SIZE = 8,
-        MAX_SCORES = 18,
-        KEY_REPETE_DELAY = 5,
-        KEY_NO_REPETE = 1,
-        SAVENAME_PTR_OFFSET = 8,
-        CARET_SPEED = 8,
-        INTERLINES = 2,
-        Y_STATUS = 2,
-        PLAYER_FRAMES = 8,
-        PLAYER_DOWN_INDEX = 8,
-        PLAYER_TOTAL_FRAMES = 45,
-        PLAYER_BOAT_FRAME = 44,
-        PLAYER_IDLE_BASE = 0x28,
-        ANIMZ_INSECT1_FRAMES = 8,
-        INSECT1_MAX_OFFSET = 7,
-        CAMERA_MODE_STATIC = 0,
-        CAMERA_MODE_DYNAMIC = 1,
-        FAZ_INV_BITSHIFT = 1,
-        INDEX_PLAYER_DEAD = 4,
-        HEALTHBAR_CLASSIC = 0,
-        HEALTHBAR_HEARTHS = 1,
-    };
-
-    enum : int32_t
-    {
-        MAX_IDLE_CYCLES = 0x100,
-        IDLE_ACTIVATION = 0x40,
-        MIN_WIDTH_FULL = 320,
-        SUGAR_CUBES = 5,
-        SCREEN_SHAKES = 4,
-    };
+    // shared constants: single home is EngineConst in engine.h (Step 2)
+    using EngineConst::ANIMZ_INSECT1_FRAMES;
+    using EngineConst::BUTTON_PRESSED;
+    using EngineConst::BUTTON_RELEASED;
+    using EngineConst::CARET_SPEED;
+    using EngineConst::COUNTDOWN_INTRO;
+    using EngineConst::COUNTDOWN_RESTART;
+    using EngineConst::EVENT_COUNTDOWN_DELAY;
+    using EngineConst::FAZ_INV_BITSHIFT;
+    using EngineConst::FONT_SIZE;
+    using EngineConst::GAME_MENU_COOLDOWN;
+    using EngineConst::HEALTHBAR_CLASSIC;
+    using EngineConst::HEALTHBAR_HEARTHS;
+    using EngineConst::HISCORE_DELAY;
+    using EngineConst::IDLE_ACTIVATION;
+    using EngineConst::INDEX_PLAYER_DEAD;
+    using EngineConst::INSECT1_MAX_OFFSET;
+    using EngineConst::INTERLINES;
+    using EngineConst::INTRO_DELAY;
+    using EngineConst::INVALID;
+    using EngineConst::KEY_NO_REPETE;
+    using EngineConst::KEY_PRESSED;
+    using EngineConst::KEY_RELEASED;
+    using EngineConst::KEY_REPETE_DELAY;
+    using EngineConst::MAX_IDLE_CYCLES;
+    using EngineConst::MAX_SCORES;
+    using EngineConst::MIN_WIDTH_FULL;
+    using EngineConst::MSG_COUNTDOWN_DELAY;
+    using EngineConst::PLAYER_BOAT_FRAME;
+    using EngineConst::PLAYER_DOWN_INDEX;
+    using EngineConst::PLAYER_FRAMES;
+    using EngineConst::PLAYER_IDLE_BASE;
+    using EngineConst::PLAYER_TOTAL_FRAMES;
+    using EngineConst::SAVENAME_PTR_OFFSET;
+    using EngineConst::SCREEN_SHAKES;
+    using EngineConst::SUGAR_CUBES;
+    using EngineConst::TICK_RATE;
+    using EngineConst::TILE_SIZE;
+    using EngineConst::TRAP_MSG_COUNTDOWN_DELAY;
+    using EngineConst::Y_STATUS;
 
     enum KeyCode : uint8_t
     {
@@ -179,7 +177,6 @@ protected:
 
     enum
     {
-        INVALID = -1,
         JOY_AIMS = 4,
     };
 
@@ -224,11 +221,7 @@ protected:
         uint8_t frame;
     };
 
-    struct visualCues_t
-    {
-        bool diamondShimmer;
-        bool livesShimmer;
-    };
+    using visualCues_t = Engine::visualCues_t;
 
     struct visualStates_t
     {
@@ -286,7 +279,6 @@ protected:
     int m_gameMenuCooldown = 0;
     int m_cx = 0;
     int m_cy = 0;
-    int m_cameraMode = CAMERA_MODE_STATIC;
     int m_healthBar = HEALTHBAR_CLASSIC;
     int m_currentEvent = 0;
     int m_eventCountdown = 0;
@@ -300,42 +292,19 @@ protected:
     bool m_quiet = false;
     std::mutex m_mutex;
 
-    void drawPreScreen(CFrame &bitmap);
-    void drawScreen(CFrame &bitmap);
-    void fazeScreen(CFrame &bitmap, const int bitShift);
+    // drawing helpers that stayed in the mixin (helper membership rule)
     void flashScreen(CFrame &bitmap);
-    void drawViewPortDynamic(CFrame &bitmap);
-    void drawViewPortStatic(CFrame &bitmap);
-    // extended fx layer blit (docs/spec/gamespec/extended-fx.md); front/back
-    // pass around the sprite loop, origin = world px at screen 0
-    void drawFx(CFrame &bitmap, const bool front, const int viewLeft, const int viewTop);
     void tintTelegraphTile(CFrame &bitmap, int tx, int ty, int viewLeft, int viewTop);
-    void drawBossses(CFrame &bitmap, const int mx, const int my, const int sx, const int sy);
-    void drawLevelIntro(CFrame &bitmap);
-    void drawFont(CFrame &frame, int x, int y, const char *text, Color color = WHITE, Color bgcolor = BLACK, const int scaleX = 1, const int scaleY = 1);
-    void drawFont6x6(CFrame &frame, int x, int y, const char *text, const Color color = WHITE, const Color bgcolor = BLACK);
-    void drawRect(CFrame &frame, const rect_t &rect, const Color color = GREEN, bool fill = true);
     void plotLine(CFrame &frame, int x0, int y0, const int x1, const int y1, const Color color);
-    void drawTimeout(CFrame &bitmap);
-    void drawKeys(CFrame &bitmap);
-    void drawSugarMeter(CFrame &bitmap, const int bx);
-    void drawTile(CFrame &bitmap, const int x, const int y, const CFrame &tile, const bool alpha, const ColorMask colorMask = COLOR_NOCHANGE, std::unordered_map<uint32_t, uint32_t> *colorMap = nullptr);
-    void drawTile(CFrame &bitmap, const int x, const int y, CFrame &tile, const rect_t &rect, const ColorMask colorMask = COLOR_NOCHANGE, std::unordered_map<uint32_t, uint32_t> *colorMap = nullptr, bool flipX = false);
-    void drawTileFaz(CFrame &bitmap, const int x, const int y, CFrame &tile, int fazBitShift = 0, const ColorMask colorMask = COLOR_NOCHANGE);
     CFrame *tile2Frame(const uint16_t tileID, ColorMask &colorMask, std::unordered_map<uint32_t, uint32_t> *&colorMap);
-    void drawHealthBar(CFrame &bitmap, const bool isPlayerHurt);
-    void drawGameStatus(CFrame &bitmap, const visualCues_t &visualcues);
-    void drawScroll(CFrame &bitmap);
     CFrame *calcSpecialFrame(const sprite_t &sprite);
     void nextLevel();
     void restartLevel();
     void restartGame();
     void startCountdown(int f = 1);
     int rankUserScore();
-    void drawScores(CFrame &bitmap);
     bool inputPlayerName();
     bool handleInputString(char *inputDest, const size_t limit);
-    void drawEventText(CFrame &bitmap);
     message_t getEventText(const int baseY);
     void manageCurrentEvent();
     void manageTimer();
@@ -351,12 +320,10 @@ protected:
     void centerCamera();
     void moveCamera();
     int cameraSpeed() const;
-    void setCameraMode(const int mode);
     void gatherSprites(std::vector<sprite_t> &sprites, const cameraContext_t &context);
     void beginLevelIntro(CGame::GameMode mode);
     void clearVisualStates();
     void initUI();
-    void drawUI(CFrame &bitmap, CGameUI &ui);
     int whichButton(CGameUI &ui, int x, int y);
 
     constexpr inline uint32_t
@@ -378,7 +345,6 @@ protected:
 
     virtual void preloadAssets() = 0;
     virtual void sanityTest() = 0;
-    virtual void drawHelpScreen(CFrame &bitmap);
     virtual bool loadScores() = 0;
     virtual bool saveScores() = 0;
     virtual bool read(IFile &sfile, std::string &name);

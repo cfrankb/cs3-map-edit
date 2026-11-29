@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include <QTimer>
 
 #include <QApplication>
 #include <QLocalServer>

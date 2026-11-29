@@ -54,9 +54,11 @@ add_library(mapruntime STATIC
     src/runtime/actor.cpp
     src/runtime/ai_path.cpp
     src/runtime/animator.cpp
+    src/runtime/colormap.cpp
     src/runtime/boss.cpp
     src/runtime/bossdata.cpp
-    src/runtime/colormap.cpp
+    src/runtime/engine.cpp
+    src/runtime/engine_sw.cpp
     src/runtime/game.cpp
     src/runtime/game_ai.cpp
     src/runtime/game_auto.cpp
@@ -70,6 +72,9 @@ add_library(mapruntime STATIC
     src/runtime/logger.cpp
     src/runtime/map.cpp
     src/runtime/maparch.cpp
+    src/runtime/menu.cpp
+    src/runtime/menuitem.cpp
+    src/runtime/menumanager.cpp
     src/runtime/names.cpp
     src/runtime/randomz.cpp
     src/runtime/recorder.cpp

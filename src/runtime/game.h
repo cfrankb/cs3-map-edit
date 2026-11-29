@@ -314,4 +314,5 @@ private:
     friend class CRuntime;
     friend class Engine;
     friend class EngineHW;
+    friend class EngineSW;
 };

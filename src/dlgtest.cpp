@@ -30,6 +30,9 @@ CDlgTest::CDlgTest(QWidget *parent) :
     setSkill(SKILL_NORMAL);
     m_healthBar = HEALTHBAR_HEARTHS;
     m_game->restartGame();
+    // renderer split Step 6 (Step 8 contract): the dialog hosts its own
+    // software backend; the mixin no longer carries draw* forwarders.
+    m_scene = std::make_unique<EngineSW>(*this);
 }
 
 CDlgTest::~CDlgTest()
@@ -102,10 +105,10 @@ void CDlgTest::paintEvent(QPaintEvent *)
     case CGame::MODE_LEVEL_INTRO:
     case CGame::MODE_RESTART:
     case CGame::MODE_GAMEOVER:
-        drawLevelIntro(bitmap);
+        m_scene->renderLevelIntro(bitmap);
         break;
     case CGame::MODE_PLAY:
-        drawScreen(bitmap);
+        m_scene->renderScene(bitmap);
         break;
     case CGame::MODE_CLICKSTART:
     case CGame::MODE_HELP:
@@ -122,7 +125,7 @@ void CDlgTest::paintEvent(QPaintEvent *)
         break;
     }
 
-    // show the screen
+     // show the screen
     const QImage & img = QImage(reinterpret_cast<uint8_t*>(bitmap.getRGB().data()), bitmap.width(), bitmap.height(), QImage::Format_RGBX8888);
     const QPixmap & pixmap = QPixmap::fromImage(m_zoom ? img.scaled(QSize(getWidth() * 2, getHeight() * 2)): img);
     QPainter p(this);

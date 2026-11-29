@@ -99,6 +99,7 @@ CActor::CActor(CActor &&other) noexcept
       m_algo(other.m_algo),
       m_aim(other.m_aim),
       m_pu(other.m_pu),
+      m_tileID(other.m_tileID),
       m_attr(other.m_attr),
       m_ttl(other.m_ttl),
       m_origin(other.m_origin),
@@ -112,6 +113,7 @@ CActor::CActor(CActor &&other) noexcept
     other.m_frame = 0;
     other.m_aim = AIM_UP;
     other.m_pu = 0;
+    other.m_tileID = 0;
     other.m_algo = BossData::Path::NONE;
     other.m_ttl = CActor::NoTTL;
     other.m_attr = 0;
@@ -128,6 +130,7 @@ CActor &CActor::operator=(CActor &&other) noexcept
         m_type = other.m_type;
         m_aim = other.m_aim;
         m_pu = other.m_pu;
+        m_tileID = other.m_tileID;
         m_frame = other.m_frame;
         m_algo = other.m_algo;
         m_path = std::move(other.m_path);
@@ -141,6 +144,7 @@ CActor &CActor::operator=(CActor &&other) noexcept
         other.m_frame = 0;
         other.m_aim = AIM_UP;
         other.m_pu = 0;
+        other.m_tileID = 0;
         other.m_algo = BossData::Path::NONE;
         other.m_ttl = CActor::NoTTL;
         other.m_attr = 0;
@@ -512,6 +516,8 @@ bool CActor::readCommon(ReadFunc readfile)
         return false;
     if (!readfile(&m_origin.y, sizeof(m_origin.y)))
         return false;
+    if (!readfile(&m_tileID, sizeof(m_tileID)))
+        return false;
     return true;
 }
 
@@ -572,6 +578,8 @@ bool CActor::writeCommon(WriteFunc writefile) const
     if (!writefile(&m_origin.x, sizeof(m_origin.x)))
         return false;
     if (!writefile(&m_origin.y, sizeof(m_origin.y)))
+        return false;
+    if (!writefile(&m_tileID, sizeof(m_tileID)))
         return false;
     return true;
 }
