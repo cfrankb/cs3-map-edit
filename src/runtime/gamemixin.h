@@ -19,6 +19,7 @@
 #pragma once
 
 #ifdef USE_QFILE
+#include <cstddef>
 #include <QTimer>
 #endif
 #include <cstdint>
@@ -28,6 +29,7 @@
 #include <unordered_map>
 #include <mutex>
 #include "colormap.h"
+#include "engine.h"
 #include "game.h"
 #include "gameui.h"
 #include "rect.h"
@@ -42,9 +44,12 @@ class CMapArch;
 class CAnimator;
 class IMusic;
 class CRecorder;
+class EngineSW;
 
 class CGameMixin
 {
+    friend class EngineSW;
+
 public:
     explicit CGameMixin();
     virtual ~CGameMixin();
@@ -59,10 +64,10 @@ public:
 #ifdef USE_QFILE
 protected slots:
 #else
-// non-Qt build: without a label these members silently inherit the
-// preceding `public:`. Explicit here — and the divergence from the Qt
-// branch (protected slots) is load-bearing: engine.cpp calls these
-// from outside the class. See gamemixin.audit.md USE_QFILE finding.
+    // non-Qt build: without a label these members silently inherit the
+    // preceding `public:`. Explicit here — and the divergence from the Qt
+    // branch (protected slots) is load-bearing: engine.cpp calls these
+    // from outside the class. See gamemixin.audit.md USE_QFILE finding.
 public:
 #endif
     virtual void mainLoop();
@@ -71,6 +76,7 @@ public:
     virtual void load() = 0;
     void setQuiet(bool state);
 
+public:
     enum
     {
         MAX_NAME_LENGTH = 16
@@ -90,53 +96,46 @@ public:
     std::vector<std::string> &helptext() { return m_helptext; }
 
 protected:
-    enum : uint32_t
-    {
-        TICK_RATE = 24, // 1s
-        KEY_PRESSED = 1,
-        KEY_RELEASED = 0,
-        BUTTON_PRESSED = 1,
-        BUTTON_RELEASED = 0,
-        INTRO_DELAY = 3 * TICK_RATE,
-        HISCORE_DELAY = 5 * TICK_RATE,
-        EVENT_COUNTDOWN_DELAY = TICK_RATE,
-        MSG_COUNTDOWN_DELAY = 6 * TICK_RATE,
-        TRAP_MSG_COUNTDOWN_DELAY = 2 * TICK_RATE,
-        TILE_SIZE = 16,
-        COUNTDOWN_INTRO = 1,
-        COUNTDOWN_RESTART = 2,
-        GAME_MENU_COOLDOWN = 10,
-        FONT_SIZE = 8,
-        MAX_SCORES = 18,
-        KEY_REPETE_DELAY = 5,
-        KEY_NO_REPETE = 1,
-        SAVENAME_PTR_OFFSET = 8,
-        CARET_SPEED = 8,
-        INTERLINES = 2,
-        Y_STATUS = 2,
-        PLAYER_FRAMES = 8,
-        PLAYER_DOWN_INDEX = 8,
-        PLAYER_TOTAL_FRAMES = 45,
-        PLAYER_BOAT_FRAME = 44,
-        PLAYER_IDLE_BASE = 0x28,
-        ANIMZ_INSECT1_FRAMES = 8,
-        INSECT1_MAX_OFFSET = 7,
-        CAMERA_MODE_STATIC = 0,
-        CAMERA_MODE_DYNAMIC = 1,
-        FAZ_INV_BITSHIFT = 1,
-        INDEX_PLAYER_DEAD = 4,
-        HEALTHBAR_CLASSIC = 0,
-        HEALTHBAR_HEARTHS = 1,
-    };
-
-    enum : int32_t
-    {
-        MAX_IDLE_CYCLES = 0x100,
-        IDLE_ACTIVATION = 0x40,
-        MIN_WIDTH_FULL = 320,
-        SUGAR_CUBES = 5,
-        SCREEN_SHAKES = 4,
-    };
+    // shared constants: single home is EngineConst in engine.h (Step 2)
+    static constexpr auto ANIMZ_INSECT1_FRAMES = EngineConst::ANIMZ_INSECT1_FRAMES;
+    static constexpr auto BUTTON_PRESSED = EngineConst::BUTTON_PRESSED;
+    static constexpr auto BUTTON_RELEASED = EngineConst::BUTTON_RELEASED;
+    static constexpr auto CARET_SPEED = EngineConst::CARET_SPEED;
+    static constexpr auto COUNTDOWN_INTRO = EngineConst::COUNTDOWN_INTRO;
+    static constexpr auto COUNTDOWN_RESTART = EngineConst::COUNTDOWN_RESTART;
+    static constexpr auto EVENT_COUNTDOWN_DELAY = EngineConst::EVENT_COUNTDOWN_DELAY;
+    static constexpr auto FAZ_INV_BITSHIFT = EngineConst::FAZ_INV_BITSHIFT;
+    static constexpr auto FONT_SIZE = EngineConst::FONT_SIZE;
+    static constexpr auto GAME_MENU_COOLDOWN = EngineConst::GAME_MENU_COOLDOWN;
+    static constexpr auto HEALTHBAR_CLASSIC = EngineConst::HEALTHBAR_CLASSIC;
+    static constexpr auto HEALTHBAR_HEARTHS = EngineConst::HEALTHBAR_HEARTHS;
+    static constexpr auto HISCORE_DELAY = EngineConst::HISCORE_DELAY;
+    static constexpr auto IDLE_ACTIVATION = EngineConst::IDLE_ACTIVATION;
+    static constexpr auto INDEX_PLAYER_DEAD = EngineConst::INDEX_PLAYER_DEAD;
+    static constexpr auto INSECT1_MAX_OFFSET = EngineConst::INSECT1_MAX_OFFSET;
+    static constexpr auto INTERLINES = EngineConst::INTERLINES;
+    static constexpr auto INTRO_DELAY = EngineConst::INTRO_DELAY;
+    static constexpr auto INVALID = EngineConst::INVALID;
+    static constexpr auto KEY_NO_REPETE = EngineConst::KEY_NO_REPETE;
+    static constexpr auto KEY_PRESSED = EngineConst::KEY_PRESSED;
+    static constexpr auto KEY_RELEASED = EngineConst::KEY_RELEASED;
+    static constexpr auto KEY_REPETE_DELAY = EngineConst::KEY_REPETE_DELAY;
+    static constexpr auto MAX_IDLE_CYCLES = EngineConst::MAX_IDLE_CYCLES;
+    static constexpr auto MAX_SCORES = EngineConst::MAX_SCORES;
+    static constexpr auto MIN_WIDTH_FULL = EngineConst::MIN_WIDTH_FULL;
+    static constexpr auto MSG_COUNTDOWN_DELAY = EngineConst::MSG_COUNTDOWN_DELAY;
+    static constexpr auto PLAYER_BOAT_FRAME = EngineConst::PLAYER_BOAT_FRAME;
+    static constexpr auto PLAYER_DOWN_INDEX = EngineConst::PLAYER_DOWN_INDEX;
+    static constexpr auto PLAYER_FRAMES = EngineConst::PLAYER_FRAMES;
+    static constexpr auto PLAYER_IDLE_BASE = EngineConst::PLAYER_IDLE_BASE;
+    static constexpr auto PLAYER_TOTAL_FRAMES = EngineConst::PLAYER_TOTAL_FRAMES;
+    static constexpr auto SAVENAME_PTR_OFFSET = EngineConst::SAVENAME_PTR_OFFSET;
+    static constexpr auto SCREEN_SHAKES = EngineConst::SCREEN_SHAKES;
+    static constexpr auto SUGAR_CUBES = EngineConst::SUGAR_CUBES;
+    static constexpr auto TICK_RATE = EngineConst::TICK_RATE;
+    static constexpr auto TILE_SIZE = EngineConst::TILE_SIZE;
+    static constexpr auto TRAP_MSG_COUNTDOWN_DELAY = EngineConst::TRAP_MSG_COUNTDOWN_DELAY;
+    static constexpr auto Y_STATUS = EngineConst::Y_STATUS;
 
     enum KeyCode : uint8_t
     {
@@ -179,8 +178,17 @@ protected:
 
     enum
     {
-        INVALID = -1,
         JOY_AIMS = 4,
+    };
+
+    // level-transition hide window: the completion action deferred until
+    // the closing overlay finishes (docs/plans/level-transition-fx-plan.md)
+    enum PendingSwitch : int
+    {
+        PENDING_NONE = 0,
+        PENDING_NEXT,
+        PENDING_CHUTE,
+        PENDING_SUMMARY,
     };
 
     enum Button
@@ -206,29 +214,20 @@ protected:
     uint8_t m_keyStates[Key_Count];
     uint8_t m_keyRepeters[Key_Count];
 
-    struct cameraContext_t
-    {
-        int mx;
-        int ox;
-        int my;
-        int oy;
-    };
+    // level summary: only accept a press that started after the last one was
+    // consumed (guards keys held over from the level-exit transition)
+    bool m_summaryKeyReleased = true;
 
-    struct sprite_t
-    {
-        int16_t x;
-        int16_t y;
-        uint16_t tileID;
-        uint8_t aim;
-        uint8_t attr;
-        uint8_t frame;
-    };
+    // single-home the gather types (P5c): the mixin used to redeclare
+    // mirrors of Engine::cameraContext_t / Engine::sprite_t; EngineSW's
+    // using-aliases then resolve to the same types as the base.
+    using cameraContext_t = Engine::cameraContext_t;
 
-    struct visualCues_t
-    {
-        bool diamondShimmer;
-        bool livesShimmer;
-    };
+    using viewGeometry_t = Engine::viewGeometry_t;
+
+    using sprite_t = Engine::sprite_t;
+
+    using visualCues_t = Engine::visualCues_t;
 
     struct visualStates_t
     {
@@ -271,6 +270,10 @@ protected:
     int m_playerFrameOffset = 0;
     int m_healthRef = 0;
     int m_countdown = 0;
+    // deferred level-completion switch during the transition hide window;
+    // deliberately NOT serialized (restore self-heals: the still-true
+    // closure re-arms the window)
+    int m_pendingSwitch = PENDING_NONE;
     int m_scoreRank = INVALID;
     bool m_recordScore = false;
     bool m_zoom = false;
@@ -286,11 +289,11 @@ protected:
     int m_gameMenuCooldown = 0;
     int m_cx = 0;
     int m_cy = 0;
-    int m_cameraMode = CAMERA_MODE_STATIC;
     int m_healthBar = HEALTHBAR_CLASSIC;
     int m_currentEvent = 0;
     int m_eventCountdown = 0;
     int m_timer = 0;
+    bool m_timeHalfTick = false; // F4 urgent-beep half-slot (runtime only)
     int _WIDTH = 0;
     int _HEIGHT = 0;
     ColorMaps m_colormaps;
@@ -300,42 +303,19 @@ protected:
     bool m_quiet = false;
     std::mutex m_mutex;
 
-    void drawPreScreen(CFrame &bitmap);
-    void drawScreen(CFrame &bitmap);
-    void fazeScreen(CFrame &bitmap, const int bitShift);
-    void flashScreen(CFrame &bitmap);
-    void drawViewPortDynamic(CFrame &bitmap);
-    void drawViewPortStatic(CFrame &bitmap);
-    // extended fx layer blit (docs/spec/gamespec/extended-fx.md); front/back
-    // pass around the sprite loop, origin = world px at screen 0
-    void drawFx(CFrame &bitmap, const bool front, const int viewLeft, const int viewTop);
-    void tintTelegraphTile(CFrame &bitmap, int tx, int ty, int viewLeft, int viewTop);
-    void drawBossses(CFrame &bitmap, const int mx, const int my, const int sx, const int sy);
-    void drawLevelIntro(CFrame &bitmap);
-    void drawFont(CFrame &frame, int x, int y, const char *text, Color color = WHITE, Color bgcolor = BLACK, const int scaleX = 1, const int scaleY = 1);
-    void drawFont6x6(CFrame &frame, int x, int y, const char *text, const Color color = WHITE, const Color bgcolor = BLACK);
-    void drawRect(CFrame &frame, const rect_t &rect, const Color color = GREEN, bool fill = true);
-    void plotLine(CFrame &frame, int x0, int y0, const int x1, const int y1, const Color color);
-    void drawTimeout(CFrame &bitmap);
-    void drawKeys(CFrame &bitmap);
-    void drawSugarMeter(CFrame &bitmap, const int bx);
-    void drawTile(CFrame &bitmap, const int x, const int y, const CFrame &tile, const bool alpha, const ColorMask colorMask = COLOR_NOCHANGE, std::unordered_map<uint32_t, uint32_t> *colorMap = nullptr);
-    void drawTile(CFrame &bitmap, const int x, const int y, CFrame &tile, const rect_t &rect, const ColorMask colorMask = COLOR_NOCHANGE, std::unordered_map<uint32_t, uint32_t> *colorMap = nullptr, bool flipX = false);
-    void drawTileFaz(CFrame &bitmap, const int x, const int y, CFrame &tile, int fazBitShift = 0, const ColorMask colorMask = COLOR_NOCHANGE);
-    CFrame *tile2Frame(const uint16_t tileID, ColorMask &colorMask, std::unordered_map<uint32_t, uint32_t> *&colorMap);
-    void drawHealthBar(CFrame &bitmap, const bool isPlayerHurt);
-    void drawGameStatus(CFrame &bitmap, const visualCues_t &visualcues);
-    void drawScroll(CFrame &bitmap);
+    // drawing helpers that stayed in the mixin (helper membership rule);
+    // flashScreen/tintTelegraphTile/plotLine/tile2Frame moved to EngineSW
     CFrame *calcSpecialFrame(const sprite_t &sprite);
     void nextLevel();
     void restartLevel();
     void restartGame();
+    // level transition fx: defer/run the completion action (plan Step 2)
+    void armExitTransition(int action);
+    void runPendingSwitch();
     void startCountdown(int f = 1);
     int rankUserScore();
-    void drawScores(CFrame &bitmap);
     bool inputPlayerName();
     bool handleInputString(char *inputDest, const size_t limit);
-    void drawEventText(CFrame &bitmap);
     message_t getEventText(const int baseY);
     void manageCurrentEvent();
     void manageTimer();
@@ -344,6 +324,8 @@ protected:
     void clearJoyStates();
     void clearButtonStates();
     void manageGamePlay();
+    void stepGamePlay(const uint8_t *joyState); // one MODE_PLAY sim tick
+    void advancePlayerPhase(const uint8_t *joyState); // P5a §2.2 advance()
     void handleFunctionKeys();
     void handleFunctionKeys_Game(int k);
     void handleFunctionKeys_General(int k);
@@ -351,12 +333,12 @@ protected:
     void centerCamera();
     void moveCamera();
     int cameraSpeed() const;
-    void setCameraMode(const int mode);
-    void gatherSprites(std::vector<sprite_t> &sprites, const cameraContext_t &context);
+    // live dynamic-viewport geometry from mixin state (m_cx/m_cy,
+    // _WIDTH/_HEIGHT, current map)
+    viewGeometry_t viewGeometry() const;
     void beginLevelIntro(CGame::GameMode mode);
     void clearVisualStates();
     void initUI();
-    void drawUI(CFrame &bitmap, CGameUI &ui);
     int whichButton(CGameUI &ui, int x, int y);
 
     constexpr inline uint32_t
@@ -378,7 +360,6 @@ protected:
 
     virtual void preloadAssets() = 0;
     virtual void sanityTest() = 0;
-    virtual void drawHelpScreen(CFrame &bitmap);
     virtual bool loadScores() = 0;
     virtual bool saveScores() = 0;
     virtual bool read(IFile &sfile, std::string &name);

@@ -26,4 +26,22 @@ enum FxLayer
     FX_POISON_AURA_FRONT_FRAMES = 6,
     FX_POISON_AURA_BACK_BASEID = 71,  // vfx_assets/32x32 Unit Auras, Casts & Status/Poisioned/32x32 Side Scroller TD Unit Auras, Casts & Status-Poisioned_EffectBack.png:32
     FX_POISON_AURA_BACK_FRAMES = 6,
+    FX_WATER_SPLASH_BASEID = 77,  // Pixel-Spell-VFX/spritesheets/32x32/11_water_splash_strip.png:32@6
+    FX_WATER_SPLASH_FRAMES = 6,
+    FX_WATER_BUBBLES_BASEID = 83,  // feedback_gathering/water_bubbles_blue.png:64
+    FX_WATER_BUBBLES_FRAMES = 8,
+    FX_DUST_PUFF_BASEID = 91,  // feedback_gathering/dust_puff_brown.png:32
+    FX_DUST_PUFF_FRAMES = 6,
+    FX_IMPACT_RING_BASEID = 97,  // feedback_gathering/impact_ring_white.png:48
+    FX_IMPACT_RING_FRAMES = 7,
+    FX_TIME_STOP_BASEID = 104,  // feedback_gathering/time_stop_clock.png:64
+    FX_TIME_STOP_FRAMES = 6,
+    FX_WAKE_PUFF_BASEID = 110,  // feedback_gathering/wake_puff_gray.png:48
+    FX_WAKE_PUFF_FRAMES = 4,
+    FX_WHIRLPOOL_BASEID = 114,  // Pixel-Spell-VFX/spritesheets/32x32/09_wind_tornado_strip.png:32
+    FX_WHIRLPOOL_FRAMES = 8,
+    FX_VINE_LASH_BASEID = 122,  // feedback_gathering/impact_ring_green.png:48
+    FX_VINE_LASH_FRAMES = 7,
+    FX_KEY_GLOW_BASEID = 129,  // feedback_gathering/key_glow.png:48
+    FX_KEY_GLOW_FRAMES = 6,
 };

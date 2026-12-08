@@ -19,6 +19,7 @@
 #include <algorithm>
 
 #include "gamesfx.h"
+#include "animzdata.h"
 #include "logger.h"
 #include "sfx_private.h"
 
@@ -45,6 +46,44 @@ std::vector<fxData_t> g_fxData = {
      .back = {0, 0}, .front = {FX_BOMB_EXPLOSION_BASEID, FX_BOMB_EXPLOSION_FRAMES}, .onEnd = nullptr},
     {.id = FX_POISON_AURA, .sheet = 0, .speed = 6, .flags = 0, .ttl = 0, .w = 32, .h = 32,
      .back = {FX_POISON_AURA_BACK_BASEID, FX_POISON_AURA_BACK_FRAMES}, .front = {FX_POISON_AURA_FRONT_BASEID, FX_POISON_AURA_FRONT_FRAMES}, .onEnd = nullptr},
+    // environmental feedback cues sheet pass (2026-12-06). These sheet ids
+    // land ahead of the FX_SFX_* block, shifting every FX_SFX_* id by 7;
+    // the fx save block persists effectID, so ENGINE_VERSION bumps too.
+    // C3 swamp entry splash
+    {.id = FX_WATER_SPLASH, .sheet = 0, .speed = 6, .flags = FX_ONESHOT, .ttl = 0, .w = 32, .h = 32, .align = FX_ALIGN_BOTTOM, .back = {0, 0}, .front = {FX_WATER_SPLASH_BASEID, FX_WATER_SPLASH_FRAMES}, .onEnd = nullptr},
+    // C3 rising bubbles while wading (loops out its ttl)
+    {.id = FX_WATER_BUBBLES, .sheet = 0, .speed = 6, .flags = FX_REPEATABLE, .ttl = 60, .w = 64, .h = 64, .back = {0, 0}, .front = {FX_WATER_BUBBLES_BASEID, FX_WATER_BUBBLES_FRAMES}, .onEnd = nullptr},
+    // A3 lever, C1 slam, D2 ice landing grit
+    {.id = FX_DUST_PUFF, .sheet = 0, .speed = 6, .flags = FX_ONESHOT, .ttl = 0, .w = 32, .h = 32, .align = FX_ALIGN_BOTTOM, .back = {0, 0}, .front = {FX_DUST_PUFF_BASEID, FX_DUST_PUFF_FRAMES}, .onEnd = nullptr},
+    // D2 ice-cube arrest shockwave
+    {.id = FX_IMPACT_RING, .sheet = 0, .speed = 4, .flags = FX_ONESHOT, .ttl = 0, .w = 48, .h = 48, .back = {0, 0}, .front = {FX_IMPACT_RING_BASEID, FX_IMPACT_RING_FRAMES}, .onEnd = nullptr},
+    // F3 time-stop clock wavefront
+    {.id = FX_TIME_STOP, .sheet = 0, .speed = 6, .flags = FX_ONESHOT, .ttl = 0, .w = 64, .h = 64, .back = {0, 0}, .front = {FX_TIME_STOP_BASEID, FX_TIME_STOP_FRAMES}, .onEnd = nullptr},
+    // F1 monster wake breath
+    {.id = FX_WAKE_PUFF, .sheet = 0, .speed = 6, .flags = FX_ONESHOT, .ttl = 0, .w = 48, .h = 48, .back = {0, 0}, .front = {FX_WAKE_PUFF_BASEID, FX_WAKE_PUFF_FRAMES}, .onEnd = nullptr},
+    // E1 drop-shaft vortex (loops out its ttl on the descent)
+    {.id = FX_WHIRLPOOL, .sheet = 0, .speed = 6, .flags = FX_REPEATABLE, .ttl = 40, .w = 32, .h = 32, .back = {0, 0}, .front = {FX_WHIRLPOOL_BASEID, FX_WHIRLPOOL_FRAMES}, .onEnd = nullptr},
+    // C4 vamplant lash (green symmetrical impact variant)
+    {.id = FX_VINE_LASH, .sheet = 0, .speed = 4, .flags = FX_ONESHOT, .ttl = 0, .w = 48, .h = 48, .back = {0, 0}, .front = {FX_VINE_LASH_BASEID, FX_VINE_LASH_FRAMES}, .onEnd = nullptr},
+    // A2 locked-door key hint (loops out its ttl on the bump)
+    {.id = FX_KEY_GLOW, .sheet = 0, .speed = 6, .flags = FX_REPEATABLE, .ttl = 24, .w = 48, .h = 48, .back = {0, 0}, .front = {FX_KEY_GLOW_BASEID, FX_KEY_GLOW_FRAMES}, .onEnd = nullptr},
+    // classic sfx dialect hosts (C6/P4): 16px animz sequences at animator
+    // global speed (animate() every 3 ticks), lockstep phase (D19), and the
+    // retired SfxTimeout constants as ttl; pixel-identical to sfx_t.
+    {.id = FX_SFX_SPARKLE, .sheet = FX_SHEET_ANIMZ, .speed = 3, .flags = FX_REPEATABLE | FX_GLOBAL_PHASE, .ttl = 200, .w = 16, .h = 16,
+     .back = {0, 0}, .front = {ANIMZ_SPARKLE, ANIMZ_SPARKLE_LEN}, .onEnd = nullptr},
+    {.id = FX_SFX_EXPLOSION1, .sheet = FX_SHEET_ANIMZ, .speed = 3, .flags = FX_REPEATABLE | FX_GLOBAL_PHASE, .ttl = 10, .w = 16, .h = 16,
+     .back = {0, 0}, .front = {ANIMZ_EXPLOSION1, ANIMZ_EXPLOSION1_LEN}, .onEnd = nullptr},
+    {.id = FX_SFX_EXPLOSION5, .sheet = FX_SHEET_ANIMZ, .speed = 3, .flags = FX_REPEATABLE | FX_GLOBAL_PHASE, .ttl = 10, .w = 16, .h = 16,
+     .back = {0, 0}, .front = {ANIMZ_EXPLOSION5, ANIMZ_EXPLOSION5_LEN}, .onEnd = nullptr},
+    {.id = FX_SFX_EXPLOSION6, .sheet = FX_SHEET_ANIMZ, .speed = 3, .flags = FX_REPEATABLE | FX_GLOBAL_PHASE, .ttl = 10, .w = 16, .h = 16,
+     .back = {0, 0}, .front = {ANIMZ_EXPLOSION6, ANIMZ_EXPLOSION6_LEN}, .onEnd = nullptr},
+    {.id = FX_SFX_EXPLOSION7, .sheet = FX_SHEET_ANIMZ, .speed = 3, .flags = FX_REPEATABLE | FX_GLOBAL_PHASE, .ttl = 10, .w = 16, .h = 16,
+     .back = {0, 0}, .front = {ANIMZ_EXPLOSION7, ANIMZ_EXPLOSION7_LEN}, .onEnd = nullptr},
+    {.id = FX_SFX_EXPLOSION0, .sheet = FX_SHEET_ANIMZ, .speed = 3, .flags = FX_REPEATABLE | FX_GLOBAL_PHASE, .ttl = 10, .w = 16, .h = 16,
+     .back = {0, 0}, .front = {ANIMZ_EXPLOSION0, ANIMZ_EXPLOSION0_LEN}, .onEnd = nullptr},
+    {.id = FX_SFX_FLAME, .sheet = FX_SHEET_ANIMZ, .speed = 3, .flags = FX_REPEATABLE | FX_GLOBAL_PHASE, .ttl = 20, .w = 16, .h = 16,
+     .back = {0, 0}, .front = {ANIMZ_FLAME, ANIMZ_FLAME_LEN}, .onEnd = nullptr},
 };
 
 // filled by the sheet loader from the sfx.png obLT metadata (imageID order)
@@ -57,10 +96,15 @@ const fxData_t *fxDataAt(const int effectID)
     return &g_fxData[static_cast<size_t>(effectID)];
 }
 
-uint16_t fxFrameIndex(const fx_t &fx, const fxData_t &def, const fx_layer_t &layer)
+uint16_t fxFrameIndex(const fx_t &fx, const fxData_t &def, const fx_layer_t &layer,
+                      const uint16_t globalOffset)
 {
     if (layer.count == 0)
         return layer.base;
+    if (def.flags & FX_GLOBAL_PHASE)
+        // animator lockstep: every instance of the record shows the same
+        // frame (legacy sfx behavior, D19)
+        return static_cast<uint16_t>(layer.base + globalOffset % layer.count);
     const uint32_t step = def.speed ? def.speed : 1;
     const uint32_t seq = fx.timer / step;
     const uint32_t idx = (def.flags & FX_REPEATABLE)

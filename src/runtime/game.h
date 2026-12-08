@@ -16,6 +16,7 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 #pragma once
+#include <cstddef>
 #include <vector>
 #include <cstdint>
 #include <string>
@@ -50,8 +51,7 @@ struct MapReport
 struct bulletData_t
 {
     uint8_t sound;
-    Sfx sfxID;
-    uint16_t sfxTimeOut;
+    uint16_t fxID; // g_fxData id (legacy sfx host); ttl comes from the table
 };
 
 struct scan_t
@@ -123,6 +123,13 @@ public:
     static Pos translate(const Pos &p, const int aim);
     void consume();
     static bool hasKey(const uint8_t c);
+    // the key matching a door is its adjacent tile id (door + 1: TILES_KEYnn
+    // follows TILES_DOORnn). Single source for CActor::canMove and the
+    // locked-door bump trigger (docs/plans/feedback-cues-phase1-plan.md A2)
+    static uint8_t doorKeyTile(const uint16_t doorTile)
+    {
+        return static_cast<uint8_t>(doorTile + 1);
+    }
     void addKey(const uint8_t c);
     int goalCount() const;
     static CMap &getMap();
@@ -139,8 +146,9 @@ public:
     int score() const;
     int lives() const;
     int health() const;
-    void addHealth(const int hp, const bool silent = false); // public so tests can observe damage (see t_game_ai)
-    void addPoison(const int amount);                        // adds to the S_POISON drain pool (see docs/plans/poison-damage-plan.md)
+    // public so tests can observe damage (see t_game_ai)
+    void addHealth(const int hp, const bool silent = false, const bool hitRing = true);
+    void addPoison(const int amount); // adds to the S_POISON drain pool (see docs/plans/poison-damage-plan.md)
     bool isPoisoned() const;
     int sugar() const;
     bool hasExtraSpeed() const;
@@ -155,7 +163,6 @@ public:
     CActor &getMonster(int i);       // contract (2026-11-18 ruling): caller owns bounds checking against getMonsters().size()
     std::vector<CBoss> &getBosses(); // public so tests can inject bosses (see t_game_ai)
     void rebuildMonsterGrid();       // public so tests can sync the grid after getMonsters() injection
-    std::vector<sfx_t> &getSfx();
     void playSound(const int id) const;
     void playTileSound(const int tileID) const;
     void setLives(const int lives);
@@ -168,7 +175,6 @@ public:
     void parseHints(const char *data);
     int getEvent();
     void clearEvents();
-    void purgeSfx();
     std::vector<fx_t> &getFx();
     int spawnFx(const int effectID, const int tileX, const int tileY);
     int spawnFxPx(const int effectID, const int px, const int py);
@@ -187,6 +193,13 @@ public:
     void scheduleFx(const int effectID, const int tileX, const int tileY, const int ticks);
     const std::vector<pendingFx_t> &pendingFx() const { return m_pendingFx; }
     void tickFx();
+    // B2 secret-proximity shimmer (feedback-cues-skip-notes.md §4): dim
+    // FX_KEY_GLOW motes breathe in-phase on the unopened cells sharing a
+    // secret attr (0x40-4f) while the player stands near any cell of that
+    // attr group. The shared attr value IS the trigger-to-passage link, so
+    // one pulse across the group draws the relation; opened secrets
+    // clearAttr() themselves and stop hinting.
+    void manageSecretShimmer(const uint32_t ticks);
     void getFxToDraw(const fxView_t &view, const bool front,
                      std::vector<fxDraw_t> &out) const;
     static CGame *getGame();
@@ -213,6 +226,9 @@ public:
     bool write(IFile &tfile);
     const std::vector<CBoss> &bosses();
     int findMonsterAt(const int x, const int y) const;
+    // D26/P2: plural bucket accessor (key -> actor indices). The pointer
+    // is valid until the next grid mutation; nullptr when the cell is empty.
+    const std::vector<int> *findMonstersAt(const int x, const int y) const;
     void deleteMonster(const int i);
     static Random &getRandom();
     static bool validateSignature(const char *signature, const uint32_t version);
@@ -226,6 +242,13 @@ public:
     static bool isPushable(const uint8_t typeID);
 
     bool shadowActorMove(CActor &actor, const JoyAim aim);
+    // P3 pixel transit (D30 R3): presentation-only move animation.
+    // transitN = the mover's commit cadence (ticks per committed tile);
+    // stepActorTransits() advances every transit exactly once per tick.
+    static uint8_t transitN(const CActor &actor);
+    void stepActorTransits();
+    // player commit point: m_player.move + transit start at playerSpeed()
+    void playerMove(const JoyAim aim);
     scan_t scanPos(const Pos &pos, const uint8_t aim) const;
     bool isGranularSolidFromPos(const Pos &pos, const uint8_t aim) const;
     CAnimator *getAnimator() { return m_animator.get(); }
@@ -254,7 +277,6 @@ private:
     std::vector<Event> m_events;
     std::vector<CActor> m_monsters;
     std::vector<CBoss> m_bosses;
-    std::vector<sfx_t> m_sfx;
     std::vector<fx_t> m_fx;
     std::vector<pendingFx_t> m_pendingFx; // telegraph countdowns; not saved
     uint32_t m_fxTick = 0;                // free-running fx clock (poison aura); not saved
@@ -264,7 +286,11 @@ private:
     std::vector<std::string> m_hints;
     std::unique_ptr<CGameStats> m_gameStats;
     std::vector<Pos> m_usedItems;
-    std::unordered_map<uint16_t, int> m_monsterGrid;
+    // D26/P2 buckets: key -> list of occupant indices; add/remove ops
+    // replace the old single-index overwrite (which made displaced
+    // actors invisible to findMonsterAt).
+    std::unordered_map<uint16_t, std::vector<int>> m_monsterGrid;
+    void removeFromGrid(const int x, const int y, const int monsterIndex);
     MapReport m_report = {};
     std::unique_ptr<CAnimator> m_animator;
     std::vector<automator_t> m_automators;
@@ -314,4 +340,5 @@ private:
     friend class CRuntime;
     friend class Engine;
     friend class EngineHW;
+    friend class EngineSW;
 };

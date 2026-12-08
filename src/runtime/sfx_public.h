@@ -14,5 +14,14 @@ enum Fx : uint16_t
     FX_BOMB_FUSE_LIT,  // 46..56
     FX_BOMB_EXPLOSION,  // 57..64
     FX_POISON_AURA,  // front 65..70 + back 71..76
+    FX_WATER_SPLASH,  // 77..82
+    FX_WATER_BUBBLES,  // 83..90
+    FX_DUST_PUFF,  // 91..96
+    FX_IMPACT_RING,  // 97..103
+    FX_TIME_STOP,  // 104..109
+    FX_WAKE_PUFF,  // 110..113
+    FX_WHIRLPOOL,  // 114..121
+    FX_VINE_LASH,  // 122..128
+    FX_KEY_GLOW,  // 129..134
     MAX_FX
 };

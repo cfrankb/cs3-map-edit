@@ -398,7 +398,6 @@ bool MapWidget::fetchTileSet(const QString & path, CFrameSet &frameSetLayers)
 {
     std::unique_ptr<CFrameSet> frameSet = std::make_unique<CFrameSet>();
     QFileWrap file;
-    //const char filenameLayers[] = ":/data/cs3layers.png";
     if (file.open(path, "rb"))
     {
         LOGI("reading %s", path.toStdString().c_str());
@@ -446,7 +445,7 @@ void MapWidget::preloadAssets()
 
     //////////////////////////////////////////////////
     // tileset for mainLayer
-    const char filenameTiles[] = ":/data/tiles.obl";
+    const char filenameTiles[] = ":/data/pixels/tiles.obl";
     std::unique_ptr<CFrameSet> frameSet = std::make_unique<CFrameSet>();
     if (!file.open(filenameTiles, "rb"))
     {
@@ -473,7 +472,7 @@ void MapWidget::preloadAssets()
 
     CFrameSet fs;
     for (int i=0; i < LAYER_COUNT; ++i) {
-        QString path = QString(":/data/layer%1.png").arg(i);
+        QString path = QString(":/data/pixels/layer%1.png").arg(i);
         // Stamp::OtherTilesetBaseID
         // ":/data/layer0.png"
         if (!fetchTileSet(path, fs)) {

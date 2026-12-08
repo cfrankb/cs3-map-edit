@@ -17,6 +17,7 @@
 */
 #include <unordered_map>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <stdarg.h>
 #include <string>
@@ -57,7 +58,16 @@ namespace GamePrivate
     // after the union split, see actor.h); old saves are rejected.
     // extended fx section added (m_fx save block after the sfx block);
     // old saves are rejected by the version gate (spec N3).
-    constexpr uint32_t ENGINE_VERSION = (0x0200 << 16) + 0x0012;
+    // P1 (D30 R2): CActor wire coords widened to uint16_t px anchors.
+    // C6/P4: classic sfx save section deleted (fx list carries the ported
+    // hosts); old saves are rejected either way.
+    // 0x02010002: P3 pixel transit adds the {n, e, dx, dy} move-animation
+    // fields to the CActor wire record (D30 R3)
+    // 0x02010003: feedback-cues sheet pass inserts fx ids 9..15 ahead of the
+    // FX_SFX_* block; saved fx_t.effectID values shift, old saves rejected
+    // 0x02010004: FX_VINE_LASH sheet entry shifts the FX_SFX_* ids by one more
+    // 0x02010005: FX_KEY_GLOW sheet entry shifts the FX_SFX_* ids by one more
+    constexpr uint32_t ENGINE_VERSION = 0x02010005;
     constexpr const char GAME_SIGNATURE[]{'C', 'S', '3', 'b'};
     // Minimum on-disk bytes of one saved monster/boss record: the fixed
     // serialized fields plus at least one path-tag byte (CActor common
@@ -95,6 +105,7 @@ namespace GamePrivate
         BARREL_TTL = 20,
         AUTOKILL = -1024,
         TIME_FREEZE_DELAY = 120,
+        TIME_STOP_REVERB = 40, // F3: reverb re-ring cadence in freeze ticks
     };
 }
 
@@ -168,12 +179,7 @@ bool CGame::fuseBarrel(const Pos &pos)
         {
             barrel.setTTL(BARREL_TTL);
             if (pos.y > 0)
-                m_sfx.emplace_back(sfx_t{
-                    .x = pos.x,
-                    .y = static_cast<int16_t>(pos.y - 1),
-                    .sfxID = SFX_FLAME,
-                    .timeout = SFX_FLAME_TIMEOUT,
-                });
+                spawnFx(FX_SFX_FLAME, pos.x, pos.y - 1);
         }
         return true;
     }
@@ -191,7 +197,27 @@ bool CGame::move(const JoyAim aim)
 {
     if (m_player.canMove(aim))
     {
-        m_player.move(aim);
+        // feedback cues (docs/plans/feedback-cues-phase2-plan.md): player-only
+        // (monster AI never routes through move()), event-driven, no RNG
+        const Pos dest = CGame::translate(m_player.pos(), aim);
+        if (getTileDef(m_player.tileAt(aim)).type == TYPE_DOOR)
+        {
+            // A1: canMove already gated the key; chime + sparkle on the door
+            playSound(SOUND_DOOR_UNLOCK);
+            spawnFx(FX_SFX_SPARKLE, dest.x, dest.y);
+        }
+        else if (!m_gameStats->get(S_BOAT) && scanPos(dest, aim).isWater)
+        {
+            // C3: light water tick per step; swamp damage lands per step
+            // in consume(), so one tick per damage event
+            playSound(SOUND_WATER_TICK);
+            // splash burst on the first entry step, rising bubbles while wading
+            if (scanPos(m_player.pos(), JoyAim::AIM_NONE).isWater)
+                spawnFx(FX_WATER_BUBBLES, dest.x, dest.y);
+            else
+                spawnFx(FX_WATER_SPLASH, dest.x, dest.y);
+        }
+        playerMove(aim);
         consume();
         return true;
     }
@@ -200,16 +226,35 @@ bool CGame::move(const JoyAim aim)
     if (pos == m_player.pos())
         return false;
     const uint16_t tileID = m_player.tileAt(aim);
-    const TileDef &def = getTileDef(tileID);
-    if (isPushable(def.type))
+    const TileDef &def = getTileDef(tileID); // ground def only (P0)
+    // locked-door bump feedback (docs/plans/feedback-cues-phase1-plan.md A2):
+    // player-only denial path; canMove stays the side-effect-free AI query
+    if (def.type == TYPE_DOOR && !hasKey(doorKeyTile(tileID)))
+    {
+        m_gameStats->set(S_BUMP_X, pos.x);
+        m_gameStats->set(S_BUMP_Y, pos.y);
+        // 6 ticks = ~3 visible paints (24Hz ticks, paint every other one;
+        // see the S_FLASH comment in handleBarrel)
+        m_gameStats->set(S_BUMP_TIMER, 6);
+        playSound(SOUND_DOOR_BUMP);
+        // A2: dim key-glow mote over the locked door ("this needs a key")
+        spawnFx(FX_KEY_GLOW, pos.x, pos.y);
+    }
+    // push/fuse targets come from the actor grid, not from a cell stamp
+    const int occupant = findMonsterAt(pos.x, pos.y);
+    const uint8_t occupantType = occupant == INVALID ? 0 : m_monsters[occupant].type();
+    if (isPushable(occupantType))
     {
         if (pushChain(pos.x, pos.y, aim))
         {
-            m_player.move(aim);
+            // D1: one grind per committed player push (outer call of the
+            // chain: a multi-boulder push shares the single cue)
+            playSound(SOUND_PUSH_GRIND);
+            playerMove(aim);
             return true;
         }
     }
-    else if (def.type == TYPE_BARREL)
+    else if (occupantType == TYPE_BARREL)
     {
         fuseBarrel(pos);
     }
@@ -220,6 +265,10 @@ bool CGame::move(const JoyAim aim)
             const uint8_t attr = m_map.getAttr(pos.x, pos.y);
             const uint16_t lenght = (1 + (attr & 0xf)) * TIME_FREEZE_DELAY;
             m_gameStats->set(S_TIME_FREEZE_TIMER, lenght);
+            // F3: the toll was only a log line; grey-out rides the freeze
+            // tint in EngineHW::player2Frame
+            playSound(SOUND_BELLS1);
+            spawnFx(FX_TIME_STOP, pos.x, pos.y);
             LOGI("Bong");
         }
     }
@@ -228,7 +277,10 @@ bool CGame::move(const JoyAim aim)
         LOGI("switch");
         const uint8_t attr = m_map.getAttr(pos.x, pos.y);
         const uint16_t switchTile = m_map.get(pos.x, pos.y);
-        m_map.set(pos.x, pos.y, switchTile + 1);
+        m_map.set(pos.x, pos.y, switchTile + 1); // lever flip visual
+        // A3: dedicated pull sound + grit puff (sheet pass 2026-12-06)
+        playSound(SOUND_LEVER_PULL);
+        spawnFx(FX_DUST_PUFF, pos.x, pos.y);
         manageTrigger(pos.x, pos.y, attr);
     }
     else if (def.type == TYPE_PUSHOVER &&
@@ -255,14 +307,14 @@ void CGame::consume()
     if (def.type == TYPE_PICKUP)
     {
         addPoints(def.score);
-        m_player.setPU(TILES_BLANK);
+        m_map.set(m_player.x(), m_player.y(), TILES_BLANK); // consumed ground
         addHealth(def.health);
         playTileSound(pu);
     }
     else if (def.type == TYPE_KEY)
     {
         addPoints(def.score);
-        m_player.setPU(TILES_BLANK);
+        m_map.set(m_player.x(), m_player.y(), TILES_BLANK); // consumed ground
         addKey(pu);
         addHealth(def.health);
         playSound(SOUND_KEY);
@@ -270,7 +322,7 @@ void CGame::consume()
     else if (def.type == TYPE_DIAMOND)
     {
         addPoints(def.score);
-        m_player.setPU(TILES_BLANK);
+        m_map.set(m_player.x(), m_player.y(), TILES_BLANK); // consumed ground
         --m_diamonds;
         checkClosure();
         addHealth(def.health);
@@ -278,16 +330,23 @@ void CGame::consume()
     }
     else if (isWater && m_gameStats->get(S_BOAT) == 0)
     {
-        // apply swamp damage if no boat
-        addHealth(def.health);
+        // apply swamp damage if no boat (no hit ring: wading has its own
+        // splash/bubble cues)
+        addHealth(def.health, /*silent=*/false, /*hitRing=*/false);
     }
     else if (def.type == TYPE_CHUTE)
     {
+        // E1: spring whoosh + shaft vortex on the drop-in (the arrival faze
+        // already exists)
+        playSound(SOUND_SPRING05);
+        spawnFx(FX_WHIRLPOOL, m_player.x(), m_player.y());
         m_gameStats->set(S_CHUTE, 1);
         checkClosure();
     }
     else if (def.type == TYPE_FIRE)
     {
+        // C5: flame pop on each burn step (the ouch comes from addHealth)
+        spawnFx(FX_SFX_FLAME, m_player.x(), m_player.y());
         addHealth(def.health);
     }
 
@@ -374,11 +433,19 @@ void CGame::manageTrigger(const int x, const int y, const uint8_t attr)
     {
         m_gameStats->set(S_FREEZE_TIMER, FREEZE_TIMER);
         m_events.emplace_back(EVENT_FREEZE);
+        // C2: freeze-shatter + spikes (sound supplied 2026-12-06; fx stays
+        // the per-design ice-cube dialect)
+        playSound(SOUND_FREEZE_SHATTER);
+        spawnFx(FX_ICE_SPIKES, x, y);
     }
     else if (attr == ATTR_TRAP)
     {
         m_events.emplace_back(EVENT_TRAP);
         addHealth(TRAP_DAMAGE);
+        // C2: trap snap + smoke (sound supplied 2026-12-06; smoke fx stays
+        // per-design)
+        playSound(SOUND_TRAP_SNAP);
+        spawnFx(FX_SMOKE_BOMB, x, y);
     }
     else if (attr == ATTR_POISON_TRAP)
     {
@@ -390,7 +457,8 @@ void CGame::manageTrigger(const int x, const int y, const uint8_t attr)
     {
         if (clearAttr(attr))
         {
-            playSound(SOUND_0009);
+            playSound(SOUND_PASSAGE_RUMBLE); // B1: rubble replaces the menu
+                                             // 0009 for passage/secret
             if (RANGE(attr, SECRET_ATTR_MIN, SECRET_ATTR_MAX))
                 m_events.emplace_back(EVENT_SECRET);
             else
@@ -522,29 +590,27 @@ bool CGame::loadLevel(const GameMode mode)
         {
             pos = m_map.findFirst(TILES_ANNIE2);
         }
-        else
-        {
-            m_map.replaceTile(TILES_ANNIE2, TILES_BLANK);
-            m_map.set(pos.x, pos.y, TILES_ANNIE2);
-        }
     }
     else if (origin != 0)
     {
         pos = CMap::toPos(origin);
-        m_map.set(pos.x, pos.y, TILES_ANNIE2);
     }
     else
     {
         pos = m_map.findFirst(TILES_ANNIE2);
     }
+    // Player identity detaches from the stamp (P0): the authored Annie cell
+    // is only a spawn marker, so every Annie tile is stripped once the spawn
+    // position is resolved (stray Annie tiles draw nothing anymore).
+    m_map.replaceTile(TILES_ANNIE2, TILES_BLANK);
     if (!m_quiet)
         LOGI("Player at: %d %d", pos.x, pos.y);
     m_player = CActor(pos, TYPE_PLAYER, AIM_DOWN);
+    m_player.setTileID(TILES_ANNIE2); // player identity detaches from the stamp (P0)
     m_diamonds = states.hasU(MAP_GOAL) ? states.getU(MAP_GOAL) : m_map.count(TILES_DIAMOND);
     resetKeys();
     m_health = DEFAULT_HEALTH;
     spawnMonsters();
-    m_sfx.clear();
     m_fx.clear();
     m_pendingFx.clear(); // transient: dropped on level reset, like m_fx
     resetStats();
@@ -589,6 +655,7 @@ void CGame::restartLevel()
 void CGame::restartGame()
 {
     resetStats();
+    clearEvents(); // match restartLevel()/loadLevel(): no events survive a reset
     m_level = 0;
     m_nextLife = calcScoreLife();
     m_score = 0;
@@ -621,11 +688,19 @@ void CGame::decTimers()
         S_RAGE_TIMER,
         S_FREEZE_TIMER,
         S_FLASH,
-        S_TIME_FREEZE_TIMER};
+        S_TIME_FREEZE_TIMER,
+        S_SHAKE_TIMER,
+        S_BUMP_TIMER};
     for (const auto &stat : stats)
     {
         m_gameStats->dec(stat);
     }
+
+    // F3: while time is stopped, a bell reverb rings on a fixed cadence
+    // keyed to the freeze timer (deterministic: timer-derived, no RNG)
+    const int timeFrozen = m_gameStats->get(S_TIME_FREEZE_TIMER);
+    if (timeFrozen && timeFrozen % TIME_STOP_REVERB == 0)
+        playSound(SOUND_TIME_STOP);
 
     // poison drain (docs/plans/poison-damage-plan.md D1): the pool is
     // always deducted; damage swallowed by god mode / i-frames is forfeited
@@ -662,7 +737,12 @@ void CGame::resetStats()
         S_PLAYER_HURT,
         S_BOAT,
         S_POISON,
-        S_POISON_NEXT};
+        S_POISON_NEXT,
+        S_SHAKE_TIMER,
+        S_SHAKE_MAGNITUDE,
+        S_BUMP_X,
+        S_BUMP_Y,
+        S_BUMP_TIMER};
     for (const auto &stat : stats)
     {
         m_gameStats->set(stat, 0);
@@ -755,6 +835,10 @@ bool CGame::spawnMonsters()
                 CActor &actor = isPushable(def.type) ? m_monsters.emplace_back(CActor(x, y, def.type, JoyAim::AIM_NONE))
                                                      : m_monsters.emplace_back(CActor(x, y, def.type));
                 actor.setAttr(attr);
+                actor.setTileID(c); // identity detaches from the stamp (P0)
+                // the cell keeps ground only: strip the stamp (matches the
+                // m_pu=BLANK vacate the old move() produced on first step)
+                m_map.set(x, y, TILES_BLANK);
             }
         }
     }
@@ -767,6 +851,10 @@ bool CGame::spawnMonsters()
         {
             const JoyAim aim = attr < ATTR_CRUSHERH_MIN ? AIM_UP : AIM_LEFT;
             m_monsters.emplace_back(CActor(pos, attr, aim));
+            // crusher identity travels with the actor now (P0), captured
+            // from the authored cell before it is stripped to ground
+            m_monsters.back().setTileID(m_map.at(pos.x, pos.y));
+            m_map.set(pos.x, pos.y, TILES_BLANK);
             removed.emplace_back(pos);
         }
         else if (RANGE(attr, ATTR_BOSS_MIN, ATTR_BOSS_MAX))
@@ -843,11 +931,36 @@ bool CGame::spawnMonsters()
  */
 int CGame::findMonsterAt(const int x, const int y) const
 {
+    // first occupant of the D26 bucket; the grid still holds at most one
+    // actor per cell (every move/spawn refusal enforces it), so this is
+    // verdict-identical to the old single-index lookup.
+    // Out-of-range coords are rejected before toKey: uint8 key packing
+    // would alias them onto valid cells.
     if (!m_map.isValid(x, y))
         return INVALID;
-    uint16_t key = CMap::toKey(x, y);
-    auto it = m_monsterGrid.find(key);
-    return it != m_monsterGrid.end() ? it->second : INVALID;
+    const auto *bucket = findMonstersAt(x, y);
+    return (bucket && !bucket->empty()) ? bucket->front() : INVALID;
+}
+
+const std::vector<int> *CGame::findMonstersAt(const int x, const int y) const
+{
+    if (!m_map.isValid(x, y))
+        return nullptr;
+    auto it = m_monsterGrid.find(CMap::toKey(x, y));
+    return it != m_monsterGrid.end() ? &it->second : nullptr;
+}
+
+void CGame::removeFromGrid(const int x, const int y, const int monsterIndex)
+{
+    if (!m_map.isValid(x, y))
+        return;
+    auto it = m_monsterGrid.find(CMap::toKey(x, y));
+    if (it == m_monsterGrid.end())
+        return;
+    auto &bucket = it->second;
+    bucket.erase(std::remove(bucket.begin(), bucket.end(), monsterIndex), bucket.end());
+    if (bucket.empty())
+        m_monsterGrid.erase(it);
 }
 
 /**
@@ -868,8 +981,9 @@ uint8_t CGame::managePlayer(const uint8_t *joystate)
     }
     else if (isWater && m_gameStats->get(S_BOAT) == 0)
     {
-        // apply health damage
-        addHealth(def.health);
+        // apply health damage (no hit ring: wading has its own
+        // splash/bubble cues)
+        addHealth(def.health, /*silent=*/false, /*hitRing=*/false);
     }
     else if (pu == TILES_FLAME || def.type == TYPE_FIRE)
     {
@@ -1017,7 +1131,11 @@ int CGame::clearAttr(const uint8_t attr)
         }
         m_map.set(x, y, TILES_BLANK);
         m_map.setAttr(x, y, 0);
-        m_sfx.emplace_back(sfx_t{.x = x, .y = y, .sfxID = SFX_SPARKLE, .timeout = SFX_SPARKLE_TIMEOUT});
+        // B1: distance-staggered sparkle ripple out from the player
+        // instead of a simultaneous pop on every cleared cell
+        const int dx = static_cast<int>(x) - static_cast<int>(m_player.x());
+        const int dy = static_cast<int>(y) - static_cast<int>(m_player.y());
+        scheduleFx(FX_SFX_SPARKLE, x, y, std::min((dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy), 6) / 2);
     }
     return count;
 }
@@ -1028,7 +1146,7 @@ int CGame::clearAttr(const uint8_t attr)
  * @param hp negative value will be deducted. total hp will be constrained.
  * @param silent skip the hurt sound (poison drains, see decTimers)
  */
-void CGame::addHealth(const int hp, const bool silent)
+void CGame::addHealth(const int hp, const bool silent, const bool hitRing)
 {
     if (isClosure())
         return;
@@ -1049,7 +1167,15 @@ void CGame::addHealth(const int hp, const bool silent)
         const int hpToken = hp * (MAX_FACTOR - shields) * (1 + skill) / MAX_FACTOR;
         m_health = std::max(m_health + hpToken, 0);
         if (!silent)
+        {
             playSound(SOUND_OUCHFAST);
+            // feedback cues: impact ring on every landed hit (monster
+            // contact, trap, crusher, fire) — same HurtNone gate as the
+            // ouch, so once per i-frame window, no new ids. Water/swamp
+            // hits opt out: they already own splash/bubble cues.
+            if (hitRing)
+                spawnFx(FX_IMPACT_RING, m_player.x(), m_player.y());
+        }
     }
     checkClosure();
 }
@@ -1479,16 +1605,8 @@ bool CGame::read(IFile &sfile)
         m_usedItems.emplace_back(pos);
     }
 
-    // load sfx
-    m_sfx.clear();
-    uint16_t sfxCount = 0;
-    _R(&sfxCount, sizeof(sfxCount));
-    for (uint16_t i = 0; i < sfxCount; ++i)
-    {
-        sfx_t sfx;
-        _R(&sfx, sizeof(sfx));
-        m_sfx.emplace_back(std::move(sfx));
-    }
+    // the classic sfx save section was retired with the sfx_t dialect
+    // (C6/P4): the ported hosts live in the fx list below.
 
     // load fx (not duplicated)
     m_fx.clear();
@@ -1610,14 +1728,6 @@ bool CGame::write(IFile &tfile)
     for (const Pos &pos : m_usedItems)
         pos.write(tfile);
 
-    // save sfx
-    if (m_sfx.size() > UINT16_MAX)
-        LOGW("sfx list of %zu exceeds uint16 save field; truncating", m_sfx.size());
-    const uint16_t sfxCount = static_cast<uint16_t>(m_sfx.size());
-    _W(&sfxCount, sizeof(sfxCount));
-    for (const auto &sfx : m_sfx)
-        _W(&sfx, sizeof(sfx));
-
     // save fx (not duplicated)
     if (m_fx.size() > UINT16_MAX)
         LOGW("fx list of %zu exceeds uint16 save field; truncating", m_fx.size());
@@ -1669,7 +1779,11 @@ void CGame::playSound(const int id) const
  */
 void CGame::playTileSound(int tileID) const
 {
-    int snd = SOUND_NONE;
+    // feedback cues: FLAG_TREASURE pickups (scrolls, potions, stars,
+    // heart) default to SOUND_BONUS — the orphan bonus id finally owns
+    // an event; explicit mappings below override the default
+    const TileDef &def = getTileDef(tileID);
+    int snd = (def.flags & FLAG_TREASURE) ? SOUND_BONUS : SOUND_NONE;
     if (tileID == TILES_CHEST || tileID == TILES_AMULET1)
     {
         snd = SOUND_COIN1;
@@ -1870,36 +1984,6 @@ MapReport CGame::generateMapReport(CMap &map)
 }
 
 /**
- * @brief Get Special effects List
- *
- * @return std::vector<sfx_t>&
- */
-std::vector<sfx_t> &CGame::getSfx()
-{
-    return m_sfx;
-}
-
-/**
- * @brief Purge Expired Special effects
- *
- */
-void CGame::purgeSfx()
-{
-    // maintainer ruling 2026-11-18: a 0 timeout (e.g. restored from a save
-    // record) purges immediately; decrementing it wrapped to 65535 and the
-    // sfx lived ~18 minutes
-    m_sfx.erase(std::remove_if(m_sfx.begin(), m_sfx.end(),
-                               [](auto &sfx)
-                               {
-                                   if (sfx.timeout == 0)
-                                       return true;
-                                   --sfx.timeout;
-                                   return sfx.timeout == 0;
-                               }),
-                m_sfx.end());
-}
-
-/**
  * @brief Get extended fx list
  *
  * @return std::vector<fx_t>&
@@ -1967,7 +2051,7 @@ int CGame::spawnFxPx(const int effectID, const int px, const int py)
 
 /**
  * @brief Advance fx timers and end expired instances (spec I1), firing the
- * table entry's onEnd before erase. Called next to purgeSfx().
+ * table entry's onEnd before erase. Called every gameplay tick.
  *
  */
 void CGame::tickFx()
@@ -1983,23 +2067,27 @@ void CGame::tickFx()
             m_pendingFx.erase(m_pendingFx.begin() + static_cast<ptrdiff_t>(i));
         }
     }
-    for (auto it = m_fx.begin(); it != m_fx.end();)
+    // Index-based iteration: addHealth (skill hitboxes below) and onEnd
+    // callbacks can spawnFx() into m_fx; emplace_back would invalidate
+    // iterators (same hazard as spawnBullet into m_monsters, game_ai.cpp)
+    for (size_t i = 0; i < m_fx.size(); ++i)
     {
-        const fxData_t *def = fxDataAt(it->effectID);
+        const fxData_t *def = fxDataAt(m_fx[i].effectID);
         if (!def)
         {
             // dangling effectID (table shrank since save): end at once
-            it = m_fx.erase(it);
+            m_fx.erase(m_fx.begin() + static_cast<ptrdiff_t>(i));
+            --i;
             continue;
         }
-        it->timer++;
+        m_fx[i].timer++;
         // skill hitbox damage (plan fx-boss-skills §4): the current frame's
         // boxes placed at the fx anchor; overlap registers addHealth, whose
         // invincibility window throttles repeat hits
-        if (const bossSkillDef_t *skill = skillForFx(it->effectID))
+        if (const bossSkillDef_t *skill = skillForFx(m_fx[i].effectID))
         {
             const fx_layer_t &layer = def->front.count ? def->front : def->back;
-            const uint16_t frameID = fxFrameIndex(*it, *def, layer);
+            const uint16_t frameID = fxFrameIndex(m_fx[i], *def, layer);
             const Pos ppos = m_player.pos();
             const int px1 = ppos.x * FX_TILE_SIZE;
             const int py1 = ppos.y * FX_TILE_SIZE;
@@ -2012,8 +2100,8 @@ void CGame::tickFx()
                 for (int b = 0; b < frame.count; ++b)
                 {
                     const hitbox_t &box = frame.hitboxes[b];
-                    const int bx1 = it->x + box.x;
-                    const int by1 = it->y + box.y;
+                    const int bx1 = m_fx[i].x + box.x;
+                    const int by1 = m_fx[i].y + box.y;
                     if (bx1 < px2 && bx1 + box.width > px1 &&
                         by1 < py2 && by1 + box.height > py1)
                     {
@@ -2026,20 +2114,78 @@ void CGame::tickFx()
         }
         bool ended = false;
         if (def->flags & FX_REPEATABLE)
-            ended = it->timer >= def->ttl;
+            ended = m_fx[i].timer >= def->ttl;
         else
         {
             const uint16_t frames = std::max(def->back.count, def->front.count);
-            ended = it->timer >= static_cast<uint32_t>(frames) * def->speed;
+            ended = m_fx[i].timer >= static_cast<uint32_t>(frames) * def->speed;
         }
         if (ended)
         {
             if (def->onEnd)
-                def->onEnd(*this, *it);
-            it = m_fx.erase(it);
+                def->onEnd(*this, m_fx[i]);
+            m_fx.erase(m_fx.begin() + static_cast<ptrdiff_t>(i));
+            --i;
         }
-        else
-            ++it;
+    }
+}
+
+/**
+ * @brief B2 secret-proximity shimmer (feedback-cues-skip-notes.md §4)
+ *
+ * When the player stands within SECRET_SHIMMER_RANGE of any cell of a
+ * secret attr group, every still-unopened cell of that group breathes a
+ * dim FX_KEY_GLOW in lockstep: the shared attr value IS the
+ * trigger-to-passage link, so one synchronized pulse across the cells
+ * draws the relation without naming it. Opened groups clearAttr() and go
+ * quiet. Refresh pass runs on the mote's own ttl cycle and skips cells
+ * that already hold a live instance, so motes persist (no stacking) and
+ * stay in phase; no RNG, replay/save safe.
+ *
+ * @param ticks the caller-owned gameplay tick clock
+ */
+void CGame::manageSecretShimmer(const uint32_t ticks)
+{
+    const fxData_t *glow = fxDataAt(FX_KEY_GLOW);
+    if (!glow || glow->ttl == 0 || (ticks % glow->ttl) != 0)
+        return;
+    constexpr int SHIMMER_RANGE = 4; // Chebyshev tiles
+    const attrMap_t &attrs = m_map.attrs();
+    const Pos p = m_player.pos();
+    // pass 1: which secret attr values are near the player at all
+    std::vector<uint8_t> near;
+    for (const auto &entry : attrs)
+    {
+        const uint8_t attr = entry.second;
+        if (!RANGE(attr, SECRET_ATTR_MIN, SECRET_ATTR_MAX))
+            continue;
+        const Pos c = CMap::toPos(entry.first);
+        const int dx = std::abs(static_cast<int>(c.x) - static_cast<int>(p.x));
+        const int dy = std::abs(static_cast<int>(c.y) - static_cast<int>(p.y));
+        if (dx <= SHIMMER_RANGE && dy <= SHIMMER_RANGE &&
+            std::find(near.begin(), near.end(), attr) == near.end())
+            near.push_back(attr);
+    }
+    if (near.empty())
+        return;
+    // pass 2: pulse every cell sharing one of those attr values, whole
+    // group spawned in this same pass so the motes are in phase
+    for (const auto &entry : attrs)
+    {
+        if (std::find(near.begin(), near.end(), entry.second) == near.end())
+            continue;
+        const Pos c = CMap::toPos(entry.first);
+        bool live = false;
+        for (const auto &fx : m_fx)
+        {
+            if (fx.effectID == FX_KEY_GLOW && fx.ox == c.x && fx.oy == c.y)
+            {
+                live = true;
+                break;
+            }
+        }
+        if (!live)
+            spawnFx(FX_KEY_GLOW, c.x, c.y);
     }
 }
 
@@ -2051,6 +2197,10 @@ void CGame::tickFx()
 void CGame::getFxToDraw(const fxView_t &view, const bool front,
                         std::vector<fxDraw_t> &out) const
 {
+    // FX_GLOBAL_PHASE records (classic sfx hosts) take their sequence index
+    // from the animator's global offset: the same clock the retired
+    // calcSpecialFrame/getSpecialFrame path consulted (D19 lockstep)
+    const uint16_t phase = m_animator ? m_animator->offset() : 0;
     for (const auto &fx : m_fx)
     {
         const fxData_t *def = fxDataAt(fx.effectID);
@@ -2062,8 +2212,9 @@ void CGame::getFxToDraw(const fxView_t &view, const bool front,
         if (!fx.isWithin(view.left - def->w / 2, view.top - def->h / 2,
                          view.right + def->w / 2, view.bottom + def->h / 2))
             continue;
-        const uint16_t frameID = fxFrameIndex(fx, *def, layer);
-        out.emplace_back(fxDraw_t{fx.x, fx.y, frameID, fx.ox, fx.oy, false});
+        const uint16_t frameID = fxFrameIndex(fx, *def, layer, phase);
+        out.emplace_back(fxDraw_t{fx.x, fx.y, frameID, fx.ox, fx.oy, false,
+                                   static_cast<uint8_t>(def->sheet)});
     }
 
     // telegraph hints: pending strikes warn their target tile (red rect
@@ -2322,39 +2473,75 @@ bool CGame::isOneTimeItem(const uint8_t tileID)
 
 bool CGame::shadowActorMove(CActor &actor, const JoyAim aim)
 {
-    // MONSTERV3 and bullets may target the player's stamped cell for
-    // pathfinding goal reachability (CActor::canMove), but must never stamp
-    // over the player's map identity: CActor::move() would carry the
-    // player's tile away with the actor. handleBullet detonates the bullet
-    // against the refused cell.
-    if (actor.type() == TYPE_MONSTERV3 || isBulletType(actor.type()))
+    // A grid actor must never occupy the player's cell; the crusher range
+    // is the designed exception (crush kill). TYPE_MONSTERV3, TYPE_GHOST
+    // and bullets may target the cell for pathfinding goal reachability
+    // (CActor::canMove), so they must be refused here; handleBullet
+    // detonates the bullet against the refused cell.
+    if (!RANGE(actor.type(), ATTR_CRUSHER_MIN, ATTR_CRUSHER_MAX))
     {
         const Pos dest = CGame::translate(actor.pos(), aim);
-        if (m_map.isValid(dest.x, dest.y) &&
-            getTileDef(m_map.at(dest.x, dest.y)).type == TYPE_PLAYER)
+        if (dest == m_player.pos())
             return false;
     }
 
-    uint16_t oldKey = CMap::toKey(actor.x(), actor.y());
-    auto it = m_monsterGrid.find(oldKey);
+    // D26: the moving actor's OWN grid index (the old code adopted
+    // whatever the old key held -- single-occupant only, and it erased
+    // the whole bucket).
     int monsterIndex = INVALID;
-    if (it != m_monsterGrid.end())
+    for (size_t i = 0; i < m_monsters.size(); ++i)
     {
-        monsterIndex = it->second;
-        m_monsterGrid.erase(it);
+        if (&m_monsters[i] == &actor)
+        {
+            monsterIndex = static_cast<int>(i);
+            break;
+        }
     }
+    // ponytail: linear scan to find the actor's index; give CActor a
+    // grid-slot back-pointer if move volume ever matters
+    if (monsterIndex == INVALID)
+        return false;
+
+    // the actor must be registered at its own cell (the old code refused
+    // to move when the old key held no entry for it)
+    const Pos oldPos = actor.pos();
+    const auto *oldBucket = findMonstersAt(oldPos.x, oldPos.y);
+    if (!oldBucket || std::find(oldBucket->begin(), oldBucket->end(), monsterIndex) == oldBucket->end())
+        return false;
 
     const Pos newPos = CGame::translate(actor.pos(), aim);
-    if (monsterIndex == INVALID || !m_map.isValid(newPos.x, newPos.y))
-    {
-        // put back the entry we removed above, otherwise the actor stays in
-        // m_monsters but is invisible to findMonsterAt()
-        updateMonsterGrid(actor, monsterIndex);
-        return false;
-    }
-    m_monsterGrid[CMap::toKey(newPos.x, newPos.y)] = monsterIndex;
+    if (!m_map.isValid(newPos.x, newPos.y))
+        return false; // entry untouched; actor keeps its grid slot
+    removeFromGrid(oldPos.x, oldPos.y, monsterIndex);
+    m_monsterGrid[CMap::toKey(newPos.x, newPos.y)].push_back(monsterIndex);
     actor.move(aim);
+    // P3 (D30 R3): the commit above is the logical arrival; start the
+    // visual slide over the mover's own commit cadence. N<=1 lands on the
+    // tick of commit -- today's snap, unchanged.
+    const uint8_t n = transitN(actor);
+    if (n > 1)
+        actor.beginTransit(n,
+                           static_cast<int8_t>(newPos.x - oldPos.x),
+                           static_cast<int8_t>(newPos.y - oldPos.y));
     return true;
+}
+
+void CGame::stepActorTransits()
+{
+    m_player.stepTransit();
+    for (auto &actor : m_monsters)
+        actor.stepTransit();
+}
+
+void CGame::playerMove(const JoyAim aim)
+{
+    const Pos oldPos = m_player.pos();
+    m_player.move(aim);
+    const int n = playerSpeed();
+    if (n > 1)
+        m_player.beginTransit(static_cast<uint8_t>(n),
+                              static_cast<int8_t>(m_player.x() - oldPos.x),
+                              static_cast<int8_t>(m_player.y() - oldPos.y));
 }
 
 void CGame::rebuildMonsterGrid()
@@ -2371,8 +2558,13 @@ void CGame::rebuildMonsterGrid()
 void CGame::updateMonsterGrid(const CActor &actor, const int monsterIndex)
 {
     const Pos pos = actor.pos();
-    if (monsterIndex != INVALID && m_map.isValid(pos.x, pos.y))
-        m_monsterGrid[CMap::toKey(pos.x, pos.y)] = monsterIndex;
+    if (monsterIndex == INVALID || !m_map.isValid(pos.x, pos.y))
+        return;
+    // D26 add-op: insert, never overwrite (the old [key]=idx clobber made
+    // a displaced occupant invisible to findMonsterAt).
+    auto &bucket = m_monsterGrid[CMap::toKey(pos.x, pos.y)];
+    if (std::find(bucket.begin(), bucket.end(), monsterIndex) == bucket.end())
+        bucket.push_back(monsterIndex);
 }
 
 scan_t CGame::scanPos(const Pos &pos, const uint8_t aim) const

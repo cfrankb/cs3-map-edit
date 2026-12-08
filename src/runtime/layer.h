@@ -17,6 +17,7 @@
 */
 #pragma once
 
+#include <cstddef>
 #include <functional>
 #include <stdexcept>
 #include <vector>

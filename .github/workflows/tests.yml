@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - "master"
+      #- "master"
       - "develop"
   pull_request:
     branches:
@@ -31,7 +31,7 @@ jobs:
       matrix:
         include:
           - name: Linux
-            runs-on: ubuntu-26.04
+            runs-on: ubuntu-22.04
             qt-host: linux
             qt-arch: linux_gcc_64
             generator: Ninja
@@ -58,6 +58,27 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: recursive
+
+      - name: Download pixel data
+        working-directory: ${{ env.SOURCE_DIR }}
+        env:
+          FTP_BASE: ftp://cfrankb.com/files/cs3-mapedit/data/pixels
+          FTP_USER: ${{ secrets.FTP_USER }}
+          FTP_PASS: ${{ secrets.FTP_PASS }}
+        run: |
+          # Git Bash's curl is OpenSSL-built, so --ssl-reqd/--cacert work
+          # (System32's Schannel curl would not take the PEM trust anchor).
+          mkdir -p src/data/pixels
+          cred="$FTP_USER:$FTP_PASS"
+          # one curl call per transfer type; curl reuses the FTPS control
+          # connection (TLS+login once) across the batched URLs
+          curl -fsS --ssl-reqd --cacert .github/certs/cfrankb-ftp.pem --user "$cred" "$FTP_BASE/manifest-list.txt" -o /tmp/manifest-list.txt
+          curl -fS --ssl-reqd --cacert .github/certs/cfrankb-ftp.pem --user "$cred" \
+            --create-dirs --output-dir src/data/pixels --remote-name-all \
+            $(tr -d '\r' < /tmp/manifest-list.txt | sed "s|^|$FTP_BASE/|")
+          # fail here, not in RCC, if anything from the manifest is missing
+          ls -l src/data/pixels
+          test "$(ls src/data/pixels | wc -l)" -eq "$(grep -c . /tmp/manifest-list.txt)"
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4

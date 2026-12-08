@@ -1,6 +1,6 @@
 <RCC>
     <qresource prefix="/">
-        <file>data/tiles.obl</file>
+        <file>data/pixels/tiles.obl</file>
         <file>data/icons/CS3MapEdit-icon.png</file>
         <file>data/icons/colorpicker.png</file>
         <file>data/icons/current.gif</file>
@@ -16,16 +16,16 @@
         <file>data/icons/save.gif</file>
         <file>data/icons/minus.png</file>
         <file>data/icons/plus.png</file>
-        <file>data/animz.obl</file>
+        <file>data/pixels/animz.obl</file>
         <file>data/annie.obl</file>
         <file>data/bitfont.bin</file>
         <file>data/icons/go-first.png</file>
         <file>data/icons/go-last.png</file>
         <file>data/Annie.ini</file>
-        <file>data/uisheet.png</file>
+        <file>data/pixels/uisheet.png</file>
         <file>data/icons/scroll.png</file>
-        <file>data/sheet0.obl</file>
-        <file>data/sheet1.obl</file>
+        <file>data/pixels/sheet0.obl</file>
+        <file>data/pixels/sheet1.obl</file>
         <file>data/icons/rubber-bands.png</file>
         <file>data/cursors/dagobert83_cancelx16.png</file>
         <file>data/cursors/eyedropper.png</file>
@@ -64,18 +64,18 @@
         <file>data/icons/misc-dice.png</file>
         <file>data/icons/drink_13344549.png</file>
         <file>data/icons/map_4225190.png</file>
-        <file>data/layer0.json</file>
-        <file>data/layer1.json</file>
-        <file>data/layer2.json</file>
-        <file>data/layer0.png</file>
-        <file>data/layer1.png</file>
-        <file>data/layer2.png</file>
+        <file>data/pixels/layer0.json</file>
+        <file>data/pixels/layer1.json</file>
+        <file>data/pixels/layer2.json</file>
+        <file>data/pixels/layer0.png</file>
+        <file>data/pixels/layer1.png</file>
+        <file>data/pixels/layer2.png</file>
         <file>data/icons/image_9352b5ea-256.png</file>
         <file>data/bosses/bosses.ini</file>
         <file>data/bosses/data/harpy-attack.json</file>
         <file>data/bosses/data/beholder1_attacks-trim.json</file>
-        <file>data/sfx.png</file>
-        <file>data/sheet2.obl</file>
+        <file>data/pixels/sfx.png</file>
+        <file>data/pixels/sheet2.obl</file>
         <file>data/bosses/data/ARACHINE_ATTACK.json</file>
     </qresource>
 </RCC>

@@ -56,6 +56,54 @@ public:
     {
         return static_cast<int16_t>(m_y);
     }
+    // P1 px anchor (D30 R2, additive seam per maintainer ruling
+    // 2026-12-02): px = committed tile << 4; the wire record carries the
+    // px anchor. x()/y() stay the tile-space ISprite/physics space so
+    // ai_path and getGranularFactor()==1 are untouched. P3 pixel transit
+    // draws from pxDraw*() (below), never by leading the anchor.
+    uint16_t pxX() const
+    {
+        return m_px;
+    }
+    uint16_t pxY() const
+    {
+        return m_py;
+    }
+    Pos pxPos() const
+    {
+        return Pos{static_cast<int16_t>(m_px), static_cast<int16_t>(m_py)};
+    }
+    // P3 pixel transit (D30 R3): presentation-only transit state layered on
+    // the committed tile. The anchor keeps the P1 invariant (px = tile << 4);
+    // the DRAW position is derived: while a committed move counts down, the
+    // sprite draws (16 - pxAt(e)) px behind the committed tile, Bresenham
+    // spread pxAt(e) = (e * 16) / N (docs/plans/identity_reconciliation.md
+    // §3.1). Logic never reads these fields.
+    void beginTransit(const uint8_t n, const int8_t dx, const int8_t dy)
+    {
+        m_transitN = n;
+        m_transitE = 0;
+        m_transitDX = dx;
+        m_transitDY = dy;
+    }
+    // one advance per game tick, called by CGame::stepActorTransits()
+    void stepTransit()
+    {
+        if (m_transitN && ++m_transitE >= m_transitN)
+            m_transitN = 0; // landed: pxDraw*() now return the anchor verbatim
+    }
+    int pxDrawX() const
+    {
+        if (!m_transitN)
+            return m_px;
+        return m_px - m_transitDX * (16 - static_cast<int>(m_transitE) * 16 / m_transitN);
+    }
+    int pxDrawY() const
+    {
+        if (!m_transitN)
+            return m_py;
+        return m_py - m_transitDY * (16 - static_cast<int>(m_transitE) * 16 / m_transitN);
+    }
     inline uint8_t type() const override
     {
         return m_type;
@@ -68,14 +116,26 @@ public:
     {
         m_attr = attr;
     }
+    // ground tile under the actor: derived from the map cell (P0 identity
+    // detach; the retired m_pu wire field, ENGINE_VERSION 0x02000014).
     uint16_t getPU() const;
-    void setPU(const uint16_t c);
+    // actor's own tile identity (exploration plan P0: identity detaches
+    // from the map stamp into the actor). Populated at spawn/load; the
+    // wire record carries it (ENGINE_VERSION 0x02000013).
+    inline uint16_t tileID() const
+    {
+        return m_tileID;
+    }
+    inline void setTileID(const uint16_t tileID)
+    {
+        m_tileID = tileID;
+    }
     /**
-     * @brief Move the actor only -- does NOT touch the map
+     * @brief Reposition the actor -- does NOT touch the map
      *
-     * Deliberate use case, distinct from move(): reposition where cells
-     * must stay put. Callers needing move()-style map/`m_pu` bookkeeping
-     * perform the cell swap themselves.
+     * Since the P0 identity detach, move() no longer touches the map
+     * either; setPos stays for callers that also must not advance the
+     * facing direction.
      */
     void setPos(const Pos &pos);
     JoyAim getAim() const override;
@@ -150,6 +210,28 @@ public:
 private:
     uint8_t m_x = 0;
     uint8_t m_y = 0;
+    // P1 px anchor (16 px per tile; D30 R2): wire + draw truth, kept in
+    // lockstep with the committed tile (the P3 transit is derived on top,
+    // see m_transitN). Maps are uint8-keyed
+    // (<=255 tiles = <=4080 px) so uint16_t carries them losslessly.
+    uint16_t m_px = 0;
+    uint16_t m_py = 0;
+    // single funnel: every tile-position mutation refreshes the anchor
+    void setTileAnchor(int x, int y)
+    {
+        m_x = static_cast<uint8_t>(x);
+        m_y = static_cast<uint8_t>(y);
+        m_px = static_cast<uint16_t>(m_x << 4);
+        m_py = static_cast<uint16_t>(m_y << 4);
+        m_transitN = 0; // a teleport/reposition wins over a pending slide
+    }
+    // P3 pixel transit (D30 R3): ticks-per-tile N, elapsed e, and the
+    // committed step direction; wire-recorded (ENGINE_VERSION 0x02010002)
+    // so a save resumes mid-transition.
+    uint8_t m_transitN = 0; // 0 = not in transit
+    uint8_t m_transitE = 0;
+    int8_t m_transitDX = 0;
+    int8_t m_transitDY = 0;
     uint8_t m_type = 0;
     // was a uint16_t union shared with m_algo: startPath() clobbered the
     // rendered frame index with the path-algo id (actor.cpp startPath).
@@ -160,12 +242,12 @@ private:
     JoyAim m_aim = AIM_NONE;
     // tileID widened to uint16_t (matches uint16_t layer tiles; maintainer
     // ruling 2026-11-18). Wire record widened; ENGINE_VERSION bumped.
-    // m_pu is the tile UNDER the actor (cell content that move() restores
-    // to the vacated cell) -- NOT the actor's own tile. The actor's tile
-    // is the map tile at map.at(m_x, m_y) while it stands (tile-swap
-    // model, see move()). Never derive actor identity (TileDef, AI flags)
-    // from m_pu.
-    uint16_t m_pu = 0;
+    // m_pu (ground under the actor, tile-swap bookkeeping) retired with
+    // move()'s cell rotation: the map cell is the single source for
+    // ground; wire record dropped, ENGINE_VERSION 0x02000014.
+    // the actor's own tile identity (P0 identity detach); 0 until a spawn
+    // site supplies it.
+    uint16_t m_tileID = 0;
     uint8_t m_attr = 0;
     int32_t m_ttl = 0;
     Pos m_origin = {};

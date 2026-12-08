@@ -81,15 +81,19 @@ void CGame::manageSpawns(const uint32_t ticks)
             spawn.delay = RESPAWN_DELAY;
 
             const TileDef &def = getTileDef(spawn.tileID);
-            const uint16_t pu = m_map.at(spawn.x, spawn.y);
             CActor actor(spawn.x, spawn.y, def.type, JoyAim::AIM_NONE);
-            actor.setPU(pu);
+            actor.setTileID(spawn.tileID); // identity travels with the actor (P0)
 
-            m_map.set(spawn.x, spawn.y, spawn.tileID);
+            // the stamp used to overwrite the cell's content here (e.g. a
+            // BARREL2EX explosion residue): clear the ground, the sprite
+            // carries the identity
+            m_map.set(spawn.x, spawn.y, TILES_BLANK);
             m_monsters.emplace_back(std::move(actor));
             int index = m_monsters.size() - 1;
             updateMonsterGrid(m_monsters[index], index);
-            m_sfx.emplace_back(sfx_t{.x = spawn.x, .y = spawn.y, .sfxID = SFX_SPARKLE, .timeout = SFX_SPARKLE_TIMEOUT});
+            // F2: respawn ting alongside the sparkle
+            playSound(SOUND_SPAWN_TING);
+            spawnFx(FX_SFX_SPARKLE, spawn.x, spawn.y);
         }
     }
 }
@@ -104,15 +108,17 @@ CActor *CGame::spawnBullet(int x, int y, JoyAim aim, uint8_t tile)
     int i = findMonsterAt(x, y);
     if (i != INVALID)
         return nullptr;
+    // never spawn a bullet on the player's cell (their stamp rejected it
+    // in the old model; identity is the position now, P0)
+    if (m_player.pos() == Pos{static_cast<int16_t>(x), static_cast<int16_t>(y)})
+        return nullptr;
 
     const TileDef &def = getTileDef(tile);
-    const uint16_t pu = m_map.at(x, y);
     CActor actor(x, y, def.type, aim);
-    actor.setPU(pu);
-    const TileDef &defPU = getTileDef(pu);
+    actor.setTileID(tile);                             // identity travels with the actor (P0)
+    const TileDef &defPU = getTileDef(m_map.at(x, y)); // spawnable ground only
     if (defPU.type == TYPE_BACKGROUND || defPU.type == TYPE_STOP)
     {
-        m_map.set(x, y, tile);
         m_monsters.emplace_back(std::move(actor));
         int index = m_monsters.size() - 1;
         updateMonsterGrid(m_monsters[index], index);
@@ -242,11 +248,11 @@ void CGame::handleBossHitboxContact(CBoss &boss, const uint32_t ticks)
         special1Ok = special1Rate > 0 && rng.range(0, special1Rate) == 0;
     }
 
-    //  Attack hitbox: Affect all player tiles it overlaps
-    boss.testHitbox1(m_map, [](const Pos &p, auto type) {
+    //  Attack hitbox: affect all tiles it overlaps that hold the player
+    boss.testHitbox1(m_map, [this](const Pos &p, auto type) {
                          (void)type;
-                         // type-based like every other player-detection site
-                         return getTileDef(m_map.at(p.x, p.y)).type == TYPE_PLAYER; }, [&boss, this, &playerDamage, special1Ok](const HitResult &r) {
+                         // the player's identity is their position (P0)
+                         return m_player.pos() == p; }, [&boss, this, &playerDamage, special1Ok](const HitResult &r) {
         if (r.type == BossData::SPECIAL1 && !special1Ok)
             return;                                                 // rate-gated: this tick whiffs
         playerDamage = std::max(boss.damage(r.type), playerDamage); // find player damage
@@ -260,47 +266,43 @@ void CGame::handleBossHitboxContact(CBoss &boss, const uint32_t ticks)
     {
         boss.testHitbox1(m_map, [](const Pos &pos, auto type) {
             (void)type;
-            const CMap &map = CGame::getMap();
-            const auto c = map.at(pos.x, pos.y);
-            const TileDef &def = getTileDef(c);
-            return def.type == TYPE_ICECUBE; // check if IceCube
-        },
-                         [&boss, this](const HitResult &r) {
-                             const Pos &pos = r.pos;
-                             playSound(SOUND_SPLASH01);
-                             if (r.type != BossData::HitBoxType::SPECIAL1)
-                             {
-                                 const bool justDied = boss.sustainDamage(ICE_CUBE_DAMAGE);
-                                 if (justDied)
-                                     addPoints(boss.data()->score);
-                             }
+            // the icecube is an actor now: identity comes from the grid (P0)
+            CGame *game = CGame::getGame();
+            const int i = game->findMonsterAt(pos.x, pos.y);
+            return i != CGame::INVALID && game->getMonsters()[i].type() == TYPE_ICECUBE; }, [&boss, this](const HitResult &r) {
+            const Pos &pos = r.pos;
+            playSound(SOUND_SPLASH01);
+            if (r.type != BossData::HitBoxType::SPECIAL1)
+            {
+                const bool justDied = boss.sustainDamage(ICE_CUBE_DAMAGE);
+                if (justDied)
+                    addPoints(boss.data()->score);
+            }
 
-                             // meltIceCube
-                             CGame *game = CGame::getGame();
-                             CMap &map = CGame::getMap();
-                             int i = game->findMonsterAt(pos.x, pos.y);
-                             if (i != CGame::INVALID)
-                             {
-                                 queueRespawn(i);
-                                 game->deleteMonster(i);
-                                 game->getSfx().emplace_back(sfx_t{pos.x, pos.y, SFX_EXPLOSION6, SFX_EXPLOSION6_TIMEOUT});
-                                 map.set(pos.x, pos.y, TILES_BLANK);
-                             } //
-                         });
+            // meltIceCube
+            CGame *game = CGame::getGame();
+            CMap &map = CGame::getMap();
+            int i = game->findMonsterAt(pos.x, pos.y);
+            if (i != CGame::INVALID)
+            {
+                queueRespawn(i);
+                game->deleteMonster(i);
+                game->spawnFx(FX_SFX_EXPLOSION6, pos.x, pos.y);
+                map.set(pos.x, pos.y, TILES_BLANK);
+            } //
+        });
     }
 
     // test if boss has set off barrel
     boss.testHitbox1(m_map, [](const Pos &pos, auto type) {
         if (type != BossData::HitBoxType::SPECIAL1)
             return false;
-        const CMap &map = CGame::getMap();
-        const auto c = map.at(pos.x, pos.y);
-        const TileDef &def = getTileDef(c);
-        return def.type == TYPE_BARREL; // check if barrel
-    },
-                     [&boss, this](const HitResult &r) {
-                         fuseBarrel(r.pos); // lit fuse for barrel
-                     });
+        // the barrel is an actor now: identity comes from the grid (P0)
+        CGame *game = CGame::getGame();
+        const int i = game->findMonsterAt(pos.x, pos.y);
+        return i != CGame::INVALID && game->getMonsters()[i].type() == TYPE_BARREL; }, [&boss, this](const HitResult &r) {
+        fuseBarrel(r.pos); // lit fuse for barrel
+    });
 }
 
 void CGame::manageBosses(const uint32_t ticks)
@@ -445,13 +447,25 @@ void CGame::manageMonsters(const uint32_t ticks)
             continue;
         CActor &actor = m_monsters[i];
         const Pos pos = actor.pos();
-        const uint16_t tileID = m_map.at(pos.x, pos.y);
+        // AI def comes from the actor's own identity (P0), not the cell stamp
+        const uint16_t tileID = actor.tileID();
         const uint8_t attr = m_map.getAttr(pos.x, pos.y);
         if (RANGE(attr, ATTR_IDLE_MIN, ATTR_IDLE_MAX))
         {
             const uint8_t distance = (attr & 0xf) + 1;
             if (actor.distance(m_player) <= distance)
+            {
+                // F1-lite: attr clear is the once-per-monster wake edge;
+                // growl + wake breath puff. Own id: SOUND_DINOSAUR3 is
+                // B0's attack_sound (bosses.ini) — sharing it made sleepers
+                // toot the boss alarm (maintainer ruling 2026-12-07).
                 m_map.setAttr(pos.x, pos.y, 0);
+                if (actor.tileID() == TILES_EGG_WHOLE)
+                    playSound(SOUND_MONSTER_WAKE);
+                else
+                    playSound(SOUND_MONSTER_WAKE2);
+                spawnFx(FX_WAKE_PUFF, pos.x, pos.y);
+            }
             continue;
         }
 
@@ -485,7 +499,7 @@ void CGame::manageMonsters(const uint32_t ticks)
         }
         else if (actor.type() == TYPE_FIREBALL)
         {
-            handleBullet(actor, def, i, {.sound = SOUND_HIT2, .sfxID = SFX_EXPLOSION1, .sfxTimeOut = SFX_EXPLOSION1_TIMEOUT}, deletedMonsters);
+            handleBullet(actor, def, i, {.sound = SOUND_HIT2, .fxID = FX_SFX_EXPLOSION1}, deletedMonsters);
         }
         else if (actor.type() == TYPE_BOULDER)
         {
@@ -493,7 +507,7 @@ void CGame::manageMonsters(const uint32_t ticks)
         }
         else if (actor.type() == TYPE_LIGHTNING_BOLT)
         {
-            handleBullet(actor, def, i, {.sound = SOUND_HIT2, .sfxID = SFX_EXPLOSION7, .sfxTimeOut = SFX_EXPLOSION7_TIMEOUT}, deletedMonsters);
+            handleBullet(actor, def, i, {.sound = SOUND_HIT2, .fxID = FX_SFX_EXPLOSION7}, deletedMonsters);
         }
         else if (actor.type() == TYPE_BARREL)
         {
@@ -673,33 +687,67 @@ void CGame::handleVamPlant(CActor &actor, const TileDef &def, std::vector<CActor
     {
         const Pos p = CGame::translate(Pos{actor.x(), actor.y()}, g_dirs[i]);
         const uint16_t ct = m_map.at(p.x, p.y);
-        const TileDef &defT = getTileDef(ct);
-        if (defT.type == TYPE_PLAYER)
+        const TileDef &defT = getTileDef(ct); // ground def only (P0)
+        if (m_player.pos() == p)
         {
+            // C4 (vine lash): cue once per landed hit by mirroring
+            // addHealth's own i-frame gate (HurtNone == stat 0); ungated it
+            // would toot every tick a plant touches the player. Green ring
+            // + swish (swosh-09.ogg, qubodup).
+            if (!m_gameStats->get(S_PLAYER_HURT))
+            {
+                playSound(SOUND_VINE_HISS);
+                spawnFx(FX_VINE_LASH, p.x, p.y);
+            }
             // apply damage from config
             addHealth(def.health);
         }
         else if (defT.type == TYPE_SWAMP)
         {
-            m_map.set(p.x, p.y, TILES_VAMPLANT);
+            // ground under the new plant becomes BLANK: the old model hid
+            // the swamp tile behind the plant's stamp (the lightning kill
+            // blanked the cell anyway)
+            m_map.set(p.x, p.y, TILES_BLANK);
             newMonsters.emplace_back(CActor(p.x, p.y, TYPE_VAMPLANT));
+            newMonsters.back().setTileID(TILES_VAMPLANT); // identity travels with the actor (P0)
             break;
         }
-        else if (defT.type == TYPE_MONSTER ||
-                 defT.type == TYPE_DRONE ||
-                 defT.type == TYPE_MONSTERV3)
+        else
         {
+            // conversion-target identity comes from the actor grid (P0)
             const int j = findMonsterAt(p.x, p.y);
             // a monster already killed this tick is erased at end of
             // manageMonsters; converting it here would orphan the tile
             if (j == INVALID || deletedMonsters.count(j))
                 continue;
+            const uint8_t targetType = m_monsters[j].type();
+            if (targetType != TYPE_MONSTER &&
+                targetType != TYPE_DRONE &&
+                targetType != TYPE_MONSTERV3)
+                continue;
             CActor &m = m_monsters[j];
             m.setType(TYPE_VAMPLANT);
-            m_map.set(p.x, p.y, TILES_VAMPLANT);
+            m.setTileID(TILES_VAMPLANT); // identity travels with the actor (P0)
+            // capture: same lash cue as a vine hit (swish + green ring)
+            playSound(SOUND_VINE_HISS);
+            spawnFx(FX_VINE_LASH, p.x, p.y);
             break;
         }
     }
+}
+
+uint8_t CGame::transitN(const CActor &actor)
+{
+    // Mirrors this file's commit cadence (manageMonsters speeds[] gate for
+    // dispatcher-driven movers, handleCrusher's speed bits): N ticks per
+    // committed tile, so the P3 slide lands exactly on the next commit
+    // boundary. N<=1 means every-tick commits -- today's snap, unchanged.
+    if (RANGE(actor.type(), ATTR_CRUSHER_MIN, ATTR_CRUSHER_MAX))
+        return static_cast<uint8_t>((actor.type() & CRUSHER_SPEED_MASK) + SPEED_VERYFAST);
+    if (isMoveableType(actor.type()) || isBulletType(actor.type()))
+        return 1; // pushed boulders/ice slides/bullets commit at player or per-tick pace
+    const uint16_t speed = getTileDef(actor.tileID()).speed;
+    return (speed >= 2 && speed < 9) ? static_cast<uint8_t>(speed) : 1;
 }
 
 void CGame::handleCrusher(CActor &actor, const bool speeds[])
@@ -718,14 +766,32 @@ void CGame::handleCrusher(CActor &actor, const bool speeds[])
     }
     if (actor.canMove(aim) && !(isPlayerThere && isGodMode()))
         shadowActorMove(actor, aim);
-    else if (aim == AIM_LEFT)
-        aim = AIM_RIGHT;
-    else if (aim == AIM_RIGHT)
-        aim = AIM_LEFT;
-    else if (aim == AIM_DOWN)
-        aim = AIM_UP;
-    else if (aim == AIM_UP)
-        aim = AIM_DOWN;
+    else
+    {
+        const JoyAim oldAim = aim;
+        if (aim == AIM_LEFT)
+            aim = AIM_RIGHT;
+        else if (aim == AIM_RIGHT)
+            aim = AIM_LEFT;
+        else if (aim == AIM_DOWN)
+            aim = AIM_UP;
+        else if (aim == AIM_UP)
+            aim = AIM_DOWN;
+        if (aim != oldAim)
+        {
+            // small thump on every stroke-end (feedback-cues phase 1, G1)
+            m_gameStats->set(S_SHAKE_TIMER, 3);
+            m_gameStats->set(S_SHAKE_MAGNITUDE, 1);
+            // C1: crushers are 16x16 stone blocks reciprocating over
+            // their whole lane (vertical or lateral), not falling bodies
+            // — no fx at the reversal (grit puff ruled jarring
+            // 2026-12-06). Candidate knocks (rock-fall, metal clank,
+            // stone knock) all read wrong against the cycle; sound stays
+            // muted until a right one is found (skip-notes §4/§5). Lane
+            // telegraph also stays a deferred design call.
+            // playSound(SOUND_CRUSHER_IMPACT);
+        }
+    }
     actor.setAim(aim);
 }
 
@@ -755,6 +821,11 @@ void CGame::handleIceCube(CActor &actor)
     {
         if (!pushChain(nextPos.x, nextPos.y, aim))
         {
+            // D2: thud + shockwave ring where a sliding ice cube is arrested
+            // by a monster (this engine stops the cube rather than
+            // crush-killing; the cue marks the impact edge)
+            playSound(SOUND_POW);
+            spawnFx(FX_IMPACT_RING, nextPos.x, nextPos.y);
             actor.setAim(AIM_NONE);
             return;
         }
@@ -812,7 +883,7 @@ void CGame::blastRadius(const Pos &pos, const size_t radius, const int damage, s
                 blastPositions.emplace_back(blastPos_t{Pos{x, y}, std::abs(radiusDamage)});
 
                 // check player for splash danage
-                if (m_player.pos() == Pos{x, y})
+                if (m_player.pos() == Pos{static_cast<int16_t>(x), static_cast<int16_t>(y)})
                 {
                     addHealth(radiusDamage);
                     continue;
@@ -838,17 +909,16 @@ void CGame::blastRadius(const Pos &pos, const size_t radius, const int damage, s
                              actor.type() == TYPE_GHOST ||
                              actor.type() == TYPE_EGG)
                     {
-                        // kill mob monsters
+                        // kill mob monsters: the cell already holds ground
+                        // (identity left the stamp with P0), nothing to restore
                         deletedMonsters.emplace(id);
-                        m_map.set(x, y, actor.getPU());
-                        m_sfx.emplace_back(sfx_t{x, y, SFX_EXPLOSION0, SFX_EXPLOSION0_TIMEOUT});
+                        spawnFx(FX_SFX_EXPLOSION0, x, y);
                     }
                     else if (actor.type() == TYPE_ICECUBE)
                     {
                         // melt icecubes
                         deletedMonsters.emplace(id);
-                        m_map.set(x, y, actor.getPU());
-                        m_sfx.emplace_back(sfx_t{x, y, SFX_EXPLOSION6, SFX_EXPLOSION6_TIMEOUT});
+                        spawnFx(FX_SFX_EXPLOSION6, x, y);
                     }
                 }
             }
@@ -892,10 +962,13 @@ void CGame::handleEgg(CActor &actor, const TileDef &def)
         const uint16_t tileID = def.bullet; // TILES_BABYDRAGON;
         const TileDef &td = getTileDef(tileID);
         actor.setType(td.type);
-        actor.setPU(TILES_EGG_CRACKED);
         actor.setAim(AIM_UP);
         actor.setAlgo(td.path);
-        m_map.set(actor.x(), actor.y(), tileID);
+        // the cracked shell becomes the ground under the dragon right away
+        // (the retired swap revealed it only once the dragon stepped off);
+        // micro-diff: the dragon overlay's transparent pixels show shell art
+        m_map.set(actor.x(), actor.y(), TILES_EGG_CRACKED);
+        actor.setTileID(tileID); // hatched identity travels with the actor (P0)
     }
 }
 
@@ -905,18 +978,20 @@ void CGame::handleBarrel(CActor &actor, const TileDef &def, const int i, std::se
     {
         // if barrel is exploding
         const Pos pos = actor.pos();
-        m_sfx.emplace_back(sfx_t{
-            .x = pos.x,
-            .y = pos.y,
-            .sfxID = SFX_EXPLOSION5,
-            .timeout = SFX_EXPLOSION5_TIMEOUT,
-        });
+        spawnFx(FX_SFX_EXPLOSION5, pos.x, pos.y);
         spawnFx(FX_SMOKE_BOMB, pos.x, pos.y);
         deletedMonsters.emplace(i);
         queueRespawn(actor);
-        m_map.set(pos.x, pos.y, TILES_BARREL2EX);
+        m_map.set(pos.x, pos.y, TILES_BARREL2EX); // ground decoration residue (P0)
         playSound(SOUND_EXPLOSION1);
-        m_gameStats->set(S_FLASH, 1);
+        // 2 ticks, not 1: ticks run at 24Hz but paint() only every other
+        // tick (main.cpp g_paintToggle), and decTimers() runs ahead of paint
+        // within the tick. A value of 1 dies in decTimers() before the next
+        // paint() sees it whenever the blast lands on a paint-skipped tick.
+        m_gameStats->set(S_FLASH, 2);
+        // viewport shake for the blast (feedback-cues phase 1, G1)
+        m_gameStats->set(S_SHAKE_TIMER, 4);
+        m_gameStats->set(S_SHAKE_MAGNITUDE, 2);
         blastRadius(pos, 2, def.health, deletedMonsters);
     }
 }
@@ -952,32 +1027,26 @@ void CGame::handleBullet(CActor &actor, const TileDef &def, const int i, const b
     if (!isMoving || (actor.getTTL() == 0 && actor.algo() != BossData::Path::NONE))
     {
         playSound(bullet.sound);
-        // remove actor/ set to be deleted
-        m_map.set(actor.x(), actor.y(), actor.getPU());
+        // remove actor/ set to be deleted: its cell already holds ground (P0)
         deletedMonsters.insert(i);
-        m_sfx.emplace_back(sfx_t{
-            .x = actor.x(),
-            .y = actor.y(),
-            .sfxID = bullet.sfxID,
-            .timeout = bullet.sfxTimeOut,
-        });
+        spawnFx(bullet.fxID, actor.x(), actor.y());
         if (CGame::translate(Pos{actor.x(), actor.y()}, aim) == actor.pos())
             // aim blocked (wall/edge): the bullet did not advance onto a tile
             return;
-        const uint16_t tileID = actor.tileAt(aim);
-        const TileDef &defX = getTileDef(tileID);
-        if (defX.type == TYPE_ICECUBE)
+        // victim identity comes from the actor grid, not a cell stamp (P0)
+        const Pos pos = translate(actor.pos(), aim);
+        const int victim = findMonsterAt(pos.x, pos.y);
+        const uint8_t victimType = victim == INVALID ? 0 : m_monsters[victim].type();
+        if (victimType == TYPE_ICECUBE)
         {
             playSound(SOUND_SPLASH01);
-            const Pos &pos = translate(actor.pos(), aim);
-            int victim = findMonsterAt(pos.x, pos.y);
             // guard like blastRadius: a monster already killed this tick must
-            // not be queued twice or have its restored tile clobbered
-            if (victim != INVALID && !deletedMonsters.count(victim))
+            // not be queued twice or have its cell clobbered
+            if (!deletedMonsters.count(victim))
             {
                 queueRespawn(victim);
                 deletedMonsters.insert(victim);
-                m_sfx.emplace_back(sfx_t{.x = pos.x, .y = pos.y, .sfxID = SFX_EXPLOSION6, .timeout = SFX_EXPLOSION6_TIMEOUT});
+                spawnFx(FX_SFX_EXPLOSION6, pos.x, pos.y);
                 m_map.set(pos.x, pos.y, TILES_BLANK);
             }
         }
@@ -985,22 +1054,19 @@ void CGame::handleBullet(CActor &actor, const TileDef &def, const int i, const b
         {
             addHealth(def.health);
         }
-        else if (defX.type == TYPE_BARREL)
+        else if (victimType == TYPE_BARREL)
         {
-            const Pos &pos = translate(actor.pos(), aim);
             fuseBarrel(pos);
         }
-        else if (defX.type == TYPE_VAMPLANT)
+        else if (victimType == TYPE_VAMPLANT)
         {
             playSound(SOUND_EXPLOSION1);
-            const Pos &pos = translate(actor.pos(), aim);
-            int victim = findMonsterAt(pos.x, pos.y);
             // guard like blastRadius (see icecube branch above)
-            if (victim != INVALID && !deletedMonsters.count(victim))
+            if (!deletedMonsters.count(victim))
             {
                 queueRespawn(victim);
                 deletedMonsters.insert(victim);
-                m_sfx.emplace_back(sfx_t{.x = pos.x, .y = pos.y, .sfxID = SFX_EXPLOSION1, .timeout = SFX_EXPLOSION1_TIMEOUT});
+                spawnFx(FX_SFX_EXPLOSION1, pos.x, pos.y);
                 m_map.set(pos.x, pos.y, TILES_BLANK);
             }
         }
@@ -1045,11 +1111,11 @@ bool CGame::queueRespawn(const CActor &actor)
 {
     if (RANGE(actor.attr(), ATTR_RESPAWN_MIN, ATTR_RESPAWN_MAX))
     {
-        const uint16_t tileID = m_map.at(actor.x(), actor.y());
+        // respawn identity comes from the actor, the cell is ground (P0)
         uint8_t active = 1 + actor.attr() - ATTR_RESPAWN_MIN;
         const Pos origin = actor.origin();
         m_spawns.push_back(spawn_t{
-            .tileID = tileID,
+            .tileID = actor.tileID(),
             .x = origin.x,
             .y = origin.y,
             .delay = RESPAWN_DELAY,

@@ -17,6 +17,7 @@
 */
 
 #pragma once
+#include <cstddef>
 #include <vector>
 #include "sprtypes.h"
 #include "rect.h"

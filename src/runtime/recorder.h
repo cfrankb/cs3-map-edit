@@ -17,6 +17,7 @@
 */
 #pragma once
 
+#include <cstddef>
 #include <cinttypes>
 #include <cstdio>
 #include "shared/IFile.h"

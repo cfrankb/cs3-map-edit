@@ -16,6 +16,7 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -23,48 +24,21 @@
 
 class CGame;
 
-enum Sfx : uint16_t;
-enum SfxTimeout : uint16_t;
-
-// classic sfx_t
-// frame size: 16px
-// coordinates are calculed in 16px tiles
-// uses: animz sequences
-struct sfx_t
+// classic sfx dialect hosts (plan identity_reconciliation §2, C6/P4): the
+// seven tile-space effects now live in g_fxData past the sheet-generated
+// Fx ids. Their sequences ride the animz frameset (FX_SHEET_ANIMZ) and
+// advance in animator lockstep (FX_GLOBAL_PHASE), so they stay bit-exact
+// with the retired sfx_t/Sfx pipeline. Timeouts became table ttl values.
+enum FxSfx : uint16_t
 {
-    int16_t x;
-    int16_t y;
-    Sfx sfxID;
-    uint16_t timeout;
-
-    bool isWithin(const int x1, const int y1, const int x2, const int y2) const
-    {
-        return (x >= x1) && (x < x2) && (y >= y1) && (y < y2);
-    }
-};
-
-enum Sfx : uint16_t
-{
-    MIN_SFX = 0xf0,
-    SFX_SPARKLE = MIN_SFX,
-    SFX_EXPLOSION1, // fireball explosion
-    SFX_EXPLOSION5, // barrel explosion
-    SFX_EXPLOSION6, // icecube melting
-    SFX_EXPLOSION7, // thunderbolt destruction (yellow)
-    SFX_EXPLOSION0, // placeholder for mob
-    SFX_FLAME,      // barrel flame
-    MAX_SFX
-};
-
-enum SfxTimeout : uint16_t
-{
-    SFX_SPARKLE_TIMEOUT = 200,
-    SFX_EXPLOSION1_TIMEOUT = 10,
-    SFX_EXPLOSION6_TIMEOUT = 10,
-    SFX_EXPLOSION7_TIMEOUT = 10,
-    SFX_EXPLOSION0_TIMEOUT = 10,
-    SFX_EXPLOSION5_TIMEOUT = 10,
-    SFX_FLAME_TIMEOUT = 20,
+    FX_SFX_SPARKLE = MAX_FX, // secret-passage / item sparkle
+    FX_SFX_EXPLOSION1,       // fireball explosion
+    FX_SFX_EXPLOSION5,       // barrel explosion
+    FX_SFX_EXPLOSION6,       // icecube melting
+    FX_SFX_EXPLOSION7,       // thunderbolt destruction (yellow)
+    FX_SFX_EXPLOSION0,       // placeholder for mob death
+    FX_SFX_FLAME,            // barrel flame
+    MAX_FX_ALL
 };
 
 // frame rect in sheet-pixel space; tables are obsolete, rects now
@@ -102,8 +76,19 @@ enum Fx : uint16_t
 
 enum FxFlags : uint8_t
 {
-    FX_ONESHOT = 0x01,    // plays once, ends at frames * speed (spec I1)
-    FX_REPEATABLE = 0x02, // loops (modulo), ends at ttl (spec I1)
+    FX_ONESHOT = 0x01,      // plays once, ends at frames * speed (spec I1)
+    FX_REPEATABLE = 0x02,   // loops (modulo), ends at ttl (spec I1)
+    FX_GLOBAL_PHASE = 0x04, // frame phase comes from the animator's global
+                            // offset, not the instance timer (legacy sfx
+                            // lockstep, D19; plan identity_reconciliation C6)
+};
+
+// frameset a record's layer.base/count index into (fxData_t.sheet);
+// D16 keeps the sheet id on the record for the multi-source renderers
+enum FxSheet : uint8_t
+{
+    FX_SHEET_FX = 0,   // sfx.png sheet (g_fxSheet_data / m_tileset_fx)
+    FX_SHEET_ANIMZ = 1 // tileset animz frameset (classic sfx sequences)
 };
 
 // tile-spawn anchor modes (plan fx-boss-skills §6): how the tile is turned
@@ -154,7 +139,7 @@ using FxEndFn = std::function<void(CGame &, const fx_t &)>;
 struct fxData_t
 {
     uint16_t id;                           // Fx enum value
-    uint16_t sheet;                        // fx sheet index (single sheet for now)
+    uint16_t sheet;                        // FxSheet: frameset base/count indexes into
     uint8_t speed;                         // ticks per frame (boss speed_anime style)
     uint8_t flags;                         // FxFlags
     uint16_t ttl;                          // lifetime (ticks) for FX_REPEATABLE
@@ -188,6 +173,7 @@ struct fxDraw_t
     int16_t oy;
     bool telegraph; // front pass only: skill fx in its lead-in frames ->
                     // renderer paints the red target-tile hint placeholder
+    uint8_t sheet = FX_SHEET_FX; // FxSheet: frameset frameID indexes into
 };
 
 extern std::vector<fxData_t> g_fxData;
@@ -199,8 +185,10 @@ extern std::vector<tileinfo_t> g_fxSheet_data;
 const fxData_t *fxDataAt(int effectID);
 
 // derived frame index (spec I4): one-shot clamps at count-1, repeatable
-// wraps modulo; returns layer.base + sequence index
-uint16_t fxFrameIndex(const fx_t &fx, const fxData_t &def, const fx_layer_t &layer);
+// wraps modulo; FX_GLOBAL_PHASE records take the index from globalOffset
+// (animator offset) instead of the timer; returns layer.base + sequence index
+uint16_t fxFrameIndex(const fx_t &fx, const fxData_t &def, const fx_layer_t &layer,
+                      uint16_t globalOffset = 0);
 
 // decode the private obLT chunk payload carried inside sfx.png:
 // u32 reserved, u32 version (2), u32 count, then count * {u16 x, y, w, h}

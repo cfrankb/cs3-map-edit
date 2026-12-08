@@ -1,0 +1,45 @@
+{
+    "frame": {
+        "cols": 3,
+        "height": 96,
+        "width": 104
+    },
+    "hitboxes": [
+        {
+            "h": 8,
+            "type": 1,
+            "w": 8,
+            "x": 168,
+            "y": 56
+        },
+        {
+            "h": 8,
+            "type": 1,
+            "w": 8,
+            "x": 136,
+            "y": 56
+        },
+        {
+            "h": 8,
+            "type": 1,
+            "w": 8,
+            "x": 64,
+            "y": 56
+        },
+        {
+            "h": 8,
+            "type": 1,
+            "w": 8,
+            "x": 32,
+            "y": 56
+        },
+        {
+            "h": 8,
+            "type": 1,
+            "w": 40,
+            "x": 248,
+            "y": 56
+        }
+    ],
+    "imagePath": "/home/cfrankb/toolkit/gcc/private_tools/sheet/out/arachine/ARACHINE_IDLE.png"
+}

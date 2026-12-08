@@ -57,10 +57,17 @@ CBoss::CBoss(const int16_t x, const int16_t y, const bossData_t *data) : m_bossD
 
 bool CBoss::isSolid(const Pos &pos) const
 {
+    CGame *game = CGame::getGame();
+    // actors no longer stamp cells (P0): the player's cell stays passable
+    // and monster occupancy restores the blocking the stamps provided
+    if (game->playerConst().pos() == pos)
+        return false;
+    if (game->findMonsterAt(pos.x, pos.y) != CGame::INVALID)
+        return true;
     CMap &map = CGame::getMap();
     const auto c = map.at(pos.x, pos.y);
-    const TileDef &def = getTileDef(c);
-    return def.type != TYPE_BACKGROUND && def.type != TYPE_PLAYER;
+    const TileDef &def = getTileDef(c); // ground def only
+    return def.type != TYPE_BACKGROUND;
 }
 
 bool CBoss::isGhostBlocked(const Pos &pos) const
@@ -69,8 +76,12 @@ bool CBoss::isGhostBlocked(const Pos &pos) const
     scan_t result = game->scanPos(pos, JoyAim::AIM_NONE);
     CMap &map = CGame::getMap();
     const auto c = map.at(pos.x, pos.y);
-    const TileDef &def = getTileDef(c);
-    return def.type == TYPE_SWAMP || def.type == TYPE_ICECUBE || c == TILES_WALLS93_3 || result.isWater;
+    const TileDef &def = getTileDef(c); // ground def only (P0)
+    // the icecube blocker is an actor now: identity comes from the grid
+    const int occupant = game->findMonsterAt(pos.x, pos.y);
+    const bool icecubeThere =
+        occupant != CGame::INVALID && game->getMonsters()[occupant].type() == TYPE_ICECUBE;
+    return def.type == TYPE_SWAMP || icecubeThere || c == TILES_WALLS93_3 || result.isWater;
 }
 
 std::vector<HitResult> CBoss::testHitbox1(const CMap &map,

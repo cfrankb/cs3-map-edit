@@ -46,6 +46,11 @@ enum GameStat : uint16_t
     S_TIME_FREEZE_TIMER, // stops time
     S_POISON,            // remaining HP damage to drain
     S_POISON_NEXT,       // ticks until next drain
+    S_SHAKE_TIMER,       // ticks of viewport shake remaining
+    S_SHAKE_MAGNITUDE,   // amplitude in game px (1 unit = SCALE/2 screen px)
+    S_BUMP_X,            // locked-door bump feedback cell
+    S_BUMP_Y,
+    S_BUMP_TIMER,        // ticks of bump flash remaining
 };
 
 class CGameStats

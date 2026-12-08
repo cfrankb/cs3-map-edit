@@ -240,7 +240,7 @@ void MainWindow::initSelectorWidget()
     QTabWidget *tabWidget = new QTabWidget(dock);
 
     for (int i=0; i < LAYER_COUNT; ++i) {
-        QString path = QString(":/data/layer%1.png").arg(i);
+        QString path = QString(":/data/pixels/layer%1.png").arg(i);
         // ":/data/cs3layers.png"
         addTileSetTab(tabWidget, path, Stamp::OtherTilesetBaseID);
     }

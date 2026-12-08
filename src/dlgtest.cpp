@@ -30,6 +30,9 @@ CDlgTest::CDlgTest(QWidget *parent) :
     setSkill(SKILL_NORMAL);
     m_healthBar = HEALTHBAR_HEARTHS;
     m_game->restartGame();
+    // renderer split Step 6 (Step 8 contract): the dialog hosts its own
+    // software backend; the mixin no longer carries draw* forwarders.
+    m_scene = std::make_unique<EngineSW>(*this);
 }
 
 CDlgTest::~CDlgTest()
@@ -102,10 +105,10 @@ void CDlgTest::paintEvent(QPaintEvent *)
     case CGame::MODE_LEVEL_INTRO:
     case CGame::MODE_RESTART:
     case CGame::MODE_GAMEOVER:
-        drawLevelIntro(bitmap);
+        m_scene->renderLevelIntro(bitmap);
         break;
     case CGame::MODE_PLAY:
-        drawScreen(bitmap);
+        m_scene->renderScene(bitmap);
         break;
     case CGame::MODE_CLICKSTART:
     case CGame::MODE_HELP:
@@ -122,7 +125,7 @@ void CDlgTest::paintEvent(QPaintEvent *)
         break;
     }
 
-    // show the screen
+     // show the screen
     const QImage & img = QImage(reinterpret_cast<uint8_t*>(bitmap.getRGB().data()), bitmap.width(), bitmap.height(), QImage::Format_RGBX8888);
     const QPixmap & pixmap = QPixmap::fromImage(m_zoom ? img.scaled(QSize(getWidth() * 2, getHeight() * 2)): img);
     QPainter p(this);
@@ -177,14 +180,14 @@ void CDlgTest::preloadAssets()
     } asset_t;
 
     asset_t assets[] = {
-        {":/data/tiles.obl", &m_tiles},
-        {":/data/animz.obl", &m_animz},
+        {":/data/pixels/tiles.obl", &m_tiles},
+        {":/data/pixels/animz.obl", &m_animz},
         {":/data/annie.obl", &m_users},
-        {":/data/sheet0.obl", &m_sheet0},
-        {":/data/sheet1.obl", &m_sheet1},
-        {":/data/sheet2.obl", &m_sheet2},
-        {":/data/uisheet.png", &m_uisheet},
-        {":/data/sfx.png", &m_fxSheet}
+        {":/data/pixels/sheet0.obl", &m_sheet0},
+        {":/data/pixels/sheet1.obl", &m_sheet1},
+        {":/data/pixels/sheet2.obl", &m_sheet2},
+        {":/data/pixels/uisheet.png", &m_uisheet},
+        {":/data/pixels/sfx.png", &m_fxSheet}
     };
 
     size_t count = sizeof(assets) / sizeof(assets[0]);
@@ -220,14 +223,13 @@ void CDlgTest::preloadAssets()
     m_layerTiles = std::unique_ptr<CFrameSet>(new CFrameSet);
     qDebug("m_layerTiles: %p",m_layerTiles.get());
     for (int i=0; i < LAYER_COUNT; ++i) {
-        QString path = QString(":/data/layer%1.json").arg(i);
+        QString path = QString(":/data/pixels/layer%1.json").arg(i);
         qDebug("reading : %s", path.toStdString().c_str());
         if (!loadTileLayer(path.toStdString(), g_layerdata, LAYER_TILE_COUNT *i))
         {
             LOGE("failed to load tile data");
         }
-        //const char layerTilesFilename[] = ":/data/cs3layers.png";
-        path = QString(":/data/layer%1.png").arg(i);
+        path = QString(":/data/pixels/layer%1.png").arg(i);
         qDebug("reading: %s", path.toStdString().c_str() );
         CFrameSet tmp;
         if (file.open(path, "rb")) {

@@ -31,7 +31,7 @@
 #define _U(_v) static_cast<uint32_t>(_v)
 
 constexpr uint8_t NO_SPECIAL_ID = 0;
-constexpr const size_t SEQ_COUNT = 36;
+constexpr const size_t SEQ_COUNT = 29; // 36 - 7 sfx rows retired with sfx_t (C6/P4)
 
 constexpr const std::array<CAnimator::animzSeq_t, SEQ_COUNT> g_animzSeq = {{
     {TILES_DIAMOND, ANIMZ_DIAMOND, ANIMZ_DIAMOND_LEN, NO_SPECIAL_ID},
@@ -59,13 +59,8 @@ constexpr const std::array<CAnimator::animzSeq_t, SEQ_COUNT> g_animzSeq = {{
     {TILES_FIRE, ANIMZ_FIRE, ANIMZ_FIRE_LEN, NO_SPECIAL_ID},
     {TILES_BULLETY1, ANIMZ_BULLETY1, ANIMZ_BULLETY1_LEN, NO_SPECIAL_ID},
     {TILES_FLAME, ANIMZ_FLAME, ANIMZ_FLAME_LEN, NO_SPECIAL_ID},
-    {SFX_SPARKLE, ANIMZ_SPARKLE, ANIMZ_SPARKLE_LEN, ANIMZ_SPARKLE},             // secret passages
-    {SFX_EXPLOSION1, ANIMZ_EXPLOSION1, ANIMZ_EXPLOSION1_LEN, ANIMZ_EXPLOSION1}, // fireball explosion
-    {SFX_EXPLOSION5, ANIMZ_EXPLOSION5, ANIMZ_EXPLOSION5_LEN, ANIMZ_EXPLOSION5}, // barrel explosion
-    {SFX_EXPLOSION6, ANIMZ_EXPLOSION6, ANIMZ_EXPLOSION6_LEN, ANIMZ_EXPLOSION6}, // icecube melting
-    {SFX_EXPLOSION7, ANIMZ_EXPLOSION7, ANIMZ_EXPLOSION7_LEN, ANIMZ_EXPLOSION7}, // thunderbolt destruction (yellow)
-    {SFX_EXPLOSION0, ANIMZ_EXPLOSION0, ANIMZ_EXPLOSION0_LEN, ANIMZ_EXPLOSION0}, // placeholder for mob death
-    {SFX_FLAME, ANIMZ_FLAME, ANIMZ_FLAME_LEN, ANIMZ_FLAME},                     // barrel flame
+    // the seven SFX_* rows were retired with the sfx_t dialect (C6/P4);
+    // their sequences animate via g_fxData FX_GLOBAL_PHASE records now
     {TILES_SKELETON, ANIMZ_SKELETON, ANIMZ_SKELETON_LEN, ANIMZ_SKELETON},
     {TILES_ZOMBIE, ANIMZ_ZOMBIE, ANIMZ_ZOMBIE_LEN / 4, ANIMZ_ZOMBIE},
     {TILES_BABYDRAGON, ANIMZ_BABYDRAGON, ANIMZ_BABYDRAGON_LEN, ANIMZ_BABYDRAGON}, // baby dragon animator
@@ -76,10 +71,6 @@ constexpr const std::array<CAnimator::animzSeq_t, SEQ_COUNT> g_animzSeq = {{
 CAnimator::CAnimator() : m_seqIndex(g_animzSeq.size(), 0)
 {
     // sanity check
-    if (_U(MAX_SFX) > _U(MAX_TILES))
-        LOGE("SFX_XXXX bleed out of the tile array");
-    if (_U(TILES_TOTAL_COUNT) > _U(MIN_SFX))
-        LOGE("TILES_XXXX and SFX_XXXX collide");
     if (_U(TILES_TOTAL_COUNT) > _U(MAX_TILES))
         LOGE("TILES_XXXX over the limit");
 
