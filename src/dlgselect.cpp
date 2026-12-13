@@ -83,7 +83,7 @@ CFrameSet *CDlgSelect::preloadMainTiles()
 {
     CFrameSet *fs = new CFrameSet();
     QFileWrap file;
-    if (file.open(":/data/tiles.obl", "rb"))
+    if (file.open(":/data/pixels/tiles.obl", "rb"))
     {
         qDebug("reading tiles");
         if (fs->extract(file))
@@ -103,7 +103,7 @@ CFrameSet *CDlgSelect::preloadLayerTiles()
     if (!frameSet)
         return nullptr;
     for (int i=0; i < LAYER_COUNT; ++i) {
-        QString path = QString(":/data/layer%1.png").arg(i);
+        QString path = QString(":/data/pixels/layer%1.png").arg(i);
         qDebug("reading: %s", path.toStdString().c_str() );
         CFrameSet tmp;
         if (file.open(path, "rb")) {
