@@ -89,6 +89,7 @@ void DialogMaps::setupUI()
 {
     const char *columnTitles[] = {
         "Map Name",
+        "Par Time", // narrow, numeric (seconds)
         "Author",
         "Year",     // narrow, numeric
         "Music",
@@ -109,7 +110,9 @@ void DialogMaps::setupUI()
     // The name/author/year/music/notes fields and the private checkbox are editable.
     m_table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
 
-    // Fixed-width columns: year, private and uuid.
+    // Fixed-width columns: par time, year, private and uuid.
+    m_table->horizontalHeader()->setSectionResizeMode(COL_PAR_TIME, QHeaderView::Fixed);
+    m_table->setColumnWidth(COL_PAR_TIME, 70);
     m_table->horizontalHeader()->setSectionResizeMode(COL_YEAR, QHeaderView::Fixed);
     m_table->setColumnWidth(COL_YEAR, 70);
     m_table->horizontalHeader()->setSectionResizeMode(COL_PRIVATE, QHeaderView::Fixed);
@@ -201,6 +204,7 @@ void DialogMaps::loadFromMapFile()
         if (map)
         {
             const CStates &states = map->states();
+            data.parTime = states.getU(StateValue::PAR_TIME);
             data.author = QString::fromUtf8(states.getS(StateValue::AUTHOR));
             data.year   = states.getU(StateValue::YEAR);
             data.isPrivate = states.getU(StateValue::PRIVATE) != 0;
@@ -212,20 +216,26 @@ void DialogMaps::loadFromMapFile()
 
         const int row = static_cast<int>(i);
 
-        // Columns 0..1: name, author
+        // Columns 0..2: name, par time, author
         m_table->setItem(row, COL_NAME, new QTableWidgetItem(data.name));
+
+        // Column 1: par time (text, fixed width)
+        QTableWidgetItem *parItem = new QTableWidgetItem(QString::number(data.parTime));
+        parItem->setTextAlignment(Qt::AlignCenter);
+        m_table->setItem(row, COL_PAR_TIME, parItem);
+
         m_table->setItem(row, COL_AUTHOR, new QTableWidgetItem(data.author));
 
-        // Column 2: year (text, fixed width)
+        // Column 3: year (text, fixed width)
         QTableWidgetItem *yearItem = new QTableWidgetItem(QString::number(data.year));
         yearItem->setTextAlignment(Qt::AlignCenter);
         m_table->setItem(row, COL_YEAR, yearItem);
 
-        // Columns 3..4: music, notes
+        // Columns 4..5: music, notes
         m_table->setItem(row, COL_MUSIC, new QTableWidgetItem(data.music));
         m_table->setItem(row, COL_NOTES, new QTableWidgetItem(data.notes));
 
-        // Column 5: private (checkbox)
+        // Column 6: private (checkbox)
         QCheckBox *privBox = new QCheckBox(this);
         privBox->setChecked(data.isPrivate);
         m_table->setCellWidget(row, COL_PRIVATE, privBox);
@@ -265,6 +275,7 @@ void DialogMaps::saveToMapFile()
             continue;
 
         QTableWidgetItem *nameItem  = m_table->item(static_cast<int>(i), COL_NAME);
+        QTableWidgetItem *parItem   = m_table->item(static_cast<int>(i), COL_PAR_TIME);
         QTableWidgetItem *authorItem = m_table->item(static_cast<int>(i), COL_AUTHOR);
         QTableWidgetItem *musicItem = m_table->item(static_cast<int>(i), COL_MUSIC);
         QTableWidgetItem *notesItem = m_table->item(static_cast<int>(i), COL_NOTES);
@@ -273,6 +284,7 @@ void DialogMaps::saveToMapFile()
         QCheckBox *privBox = qobject_cast<QCheckBox *>(m_table->cellWidget(i, COL_PRIVATE));
 
         const QString name   = nameItem  ? nameItem->text().trimmed()  : QString();
+        const int parTime = parItem ? parItem->text().trimmed().toInt() : 0;
         const QString author = authorItem ? authorItem->text().trimmed() : QString();
         const QString music  = musicItem ? musicItem->text().trimmed()  : QString();
         const QString notes  = notesItem ? notesItem->text().trimmed()  : QString();
@@ -286,7 +298,8 @@ void DialogMaps::saveToMapFile()
 
         // Detect modification against the values captured at load.
         const RowData &orig = m_original[i];
-        const bool changed = (name != orig.name) || (author != orig.author)
+        const bool changed = (name != orig.name) || (parTime != orig.parTime)
+                             || (author != orig.author)
                              || (year != orig.year) || (isPrivate != orig.isPrivate)
                              || (music != orig.music) || (notes != orig.notes)
                              || (uuid != orig.uuid);
@@ -303,6 +316,7 @@ void DialogMaps::saveToMapFile()
         // Write the modified values back to the map.
         map->setTitle(name.toStdString());
         CStates &states = map->states();
+        states.setU(StateValue::PAR_TIME, static_cast<uint16_t>(parTime));
         states.setS(StateValue::AUTHOR, author.toStdString());
         states.setU(StateValue::YEAR, static_cast<uint16_t>(year));
         states.setU(StateValue::PRIVATE, isPrivate ? 1 : 0);
@@ -483,6 +497,9 @@ std::vector<DialogMaps::RowData> DialogMaps::collectRowData() const
         QTableWidgetItem *name  = m_table->item(r, COL_NAME);
         if (name)  data.name  = name->text();
 
+        QTableWidgetItem *parTime = m_table->item(r, COL_PAR_TIME);
+        if (parTime) data.parTime = parTime->text().trimmed().toInt();
+
         QTableWidgetItem *author = m_table->item(r, COL_AUTHOR);
         if (author) data.author = author->text();
 
@@ -568,7 +585,7 @@ QString DialogMaps::buildCsv(const std::vector<RowData> &rows) const
 {
     const QStringList header = {
         tr("#"),
-        tr("Map Name"), tr("Author"), tr("Year"),
+        tr("Map Name"), tr("Par Time"), tr("Author"), tr("Year"),
         tr("Music"), tr("Notes"), tr("Private"), tr("UUID"),
     };
 
@@ -586,6 +603,7 @@ QString DialogMaps::buildCsv(const std::vector<RowData> &rows) const
         QStringList rowLine = {
             QString("%1").arg(++level),
             csvField(row.name),
+            csvField(QString::number(row.parTime)),
             csvField(row.author),
             csvField(QString::number(row.year)),
             csvField(row.music),
@@ -613,6 +631,7 @@ QString DialogMaps::buildText(const std::vector<RowData> &rows) const
         const QString name = row.name.isEmpty() ? QStringLiteral("(unnamed)") : row.name;
 
         out << QString("[%1] %2").arg(i + 1).arg(name);
+        out << QString("    Par Time: %1").arg(row.parTime);
         out << QString("    Author: %1").arg(row.author);
         out << QString("    Year:   %1").arg(row.year);
         out << QString("    Music:  %1").arg(row.music);
@@ -634,6 +653,7 @@ QString DialogMaps::buildJson(const std::vector<RowData> &rows) const
         QJsonObject obj;
         obj["level"] = ++level;
         obj["name"] = row.name;
+        obj["par_time"] = static_cast<double>(row.parTime);
         obj["author"] = row.author;
         obj["year"] = static_cast<double>(row.year);
         obj["music"] = row.music;

@@ -69,16 +69,18 @@ private:
 
     enum {
         COL_NAME = 0,
-        COL_AUTHOR = 1,
-        COL_YEAR = 2,
-        COL_MUSIC = 3,
-        COL_NOTES = 4,
-        COL_PRIVATE = 5,
-        COL_UUID = 6,
+        COL_PAR_TIME = 1,
+        COL_AUTHOR = 2,
+        COL_YEAR = 3,
+        COL_MUSIC = 4,
+        COL_NOTES = 5,
+        COL_PRIVATE = 6,
+        COL_UUID = 7,
     };
 
     struct RowData {
         QString name;
+        int parTime = 0;
         QString author;
         int year = 0;
         bool isPrivate = false;

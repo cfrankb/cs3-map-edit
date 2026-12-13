@@ -2,7 +2,7 @@
 
 ## session start
 
-relooad `TESTING.md`
+relooad `tests/TESTING.md`
 
 
 ## plans
