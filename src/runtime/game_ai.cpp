@@ -35,20 +35,51 @@
 #include "tilesdefs.h"
 #include "gamesfx.h"
 #include "animzdata.h"
+#include "valstore.h"
 
 namespace GamePrivate
 {
     enum
     {
-        ICE_CUBE_DAMAGE = 16,
         CRUSHER_SPEED_MASK = 3,
         AUTOKILL = -1024,
-        RESPAWN_DELAY = 30,
         RESPAWN_SLICE = 7,
+        // RESPAWN_DELAY / MONSTER_TELL_LEAD / ICE_CUBE_DAMAGE live in the valstore now
     };
 }
 
 using namespace GamePrivate;
+
+// Species voice table (docs/plans/combat-cues-implementation-plan.md A2):
+// confirmed maintainer picks only; a tile with no entry stays silent, so
+// rows join independently as picks are confirmed. Linear scan is fine at
+// this size. Ghost mob has no row (ruled silent 2026-12-09).
+namespace
+{
+    struct monsterVoice_t
+    {
+        uint16_t tileID;
+        int attack;
+        int die;
+    };
+
+    constexpr monsterVoice_t g_monsterVoices[] = {
+        {TILES_INSECT1, SOUND_INSECT_ATTACK, SOUND_MON_DIE_SM},
+        {TILES_TEDDY93, SOUND_TEDDY_ATTACK, SOUND_MON_DIE_MD},
+        {TILES_OCTOPUS, SOUND_OCTOPUS_ATTACK, SOUND_MON_DIE_MD},
+        {TILES_MUSH_IDLE, SOUND_MUSH_ATTACK, SOUND_MON_DIE_SM},
+    };
+
+    monsterVoice_t monsterVoiceFor(const uint16_t tileID)
+    {
+        for (const auto &v : g_monsterVoices)
+        {
+            if (v.tileID == tileID)
+                return v;
+        }
+        return {tileID, SOUND_NONE, SOUND_NONE};
+    }
+}
 
 /////////////////////////////////////////////////////////////////////
 
@@ -78,7 +109,7 @@ void CGame::manageSpawns(const uint32_t ticks)
             }
 
             --spawn.active;
-            spawn.delay = RESPAWN_DELAY;
+            spawn.delay = getValStore(ID_RESPAWN_DELAY);
 
             const TileDef &def = getTileDef(spawn.tileID);
             CActor actor(spawn.x, spawn.y, def.type, JoyAim::AIM_NONE);
@@ -208,6 +239,12 @@ bool CGame::handleBossBullet(CBoss &boss, const bulletSpec_t &spec)
         playSound(spec.sound);
         boss.setState(CBoss::BossState::Attack);
         playSound(boss.data()->attack_sound);
+        // charge-glow muzzle flash (combat-cues B3): RNG-gated cast, so no
+        // pre-glow — the shooter glows from the cast tick for 6 ticks.
+        // Addendum 2026-12-13: bullet casts always read as the yellow
+        // caster flash, never the red tile marker.
+        scheduleTell(-1, -1, 6, TELEGRAPH_YELLOW,
+                     static_cast<int>(&boss - m_bosses.data()));
         if (spec.algo != BossData::Path::NONE)
         {
             bullet->startPath(m_player.pos(), spec.algo, spec.ttl);
@@ -274,7 +311,7 @@ void CGame::handleBossHitboxContact(CBoss &boss, const uint32_t ticks)
             playSound(SOUND_SPLASH01);
             if (r.type != BossData::HitBoxType::SPECIAL1)
             {
-                const bool justDied = boss.sustainDamage(ICE_CUBE_DAMAGE);
+                const bool justDied = boss.sustainDamage(getValStore(ID_ICE_CUBE_DAMAGE));
                 if (justDied)
                     addPoints(boss.data()->score);
             }
@@ -311,8 +348,11 @@ void CGame::manageBosses(const uint32_t ticks)
     rng.setTick(ticks);
 
     const CActor &player = m_player;
-    for (auto &boss : m_bosses)
+    // index iteration: the boss-list index is the stable caster handle for
+    // charge-glow entries (m_bosses is never erased mid-level)
+    for (size_t bi = 0; bi < m_bosses.size(); ++bi)
     {
+        auto &boss = m_bosses[bi];
         if (boss.state() == CBoss::BossState::Hidden)
             continue;
 
@@ -324,6 +364,14 @@ void CGame::manageBosses(const uint32_t ticks)
         // ignore dead bosses
         if (boss.state() == CBoss::BossState::Death)
             continue;
+
+        // SPECIAL1 lunge telegraph plan S2: a pending tell belongs to the
+        // Chase context; drop it whenever the boss is anywhere else (Hurt
+        // flinch, bullet-cast Attack, Patrol retreat) so a lunge can never
+        // fire off a stale, already-faded tell.
+        uint32_t &due = lungeDue(bi);
+        if (due != 0 && boss.state() != CBoss::BossState::Chase)
+            due = 0;
 
         // hitbox attack (a SPECIAL1 slot rate-gates the contact hits, §7)
         handleBossHitboxContact(boss, ticks);
@@ -367,11 +415,14 @@ void CGame::manageBosses(const uint32_t ticks)
                 case SKILL_SPECIAL1:
                     break; // no cast spawn — rate-gates the contact hit-test instead
                 case SKILL_FX:
-                    // warn first: red tile hint for the row's telegraphTtl,
-                    // then the strike lands where he stands (tickFx spawns);
+                    // warn first: severity-colored tile hint (RED damage >=
+                    // TELEGRAPH_RED_DAMAGE) for the row's telegraphTtl, then
+                    // the strike lands where he stands (tickFx spawns);
                     // telegraphTtl 0 = legacy immediate spawn, no warning
                     if (sk.telegraphTtl > 0)
-                        scheduleFx(sk.effectId, player.x(), player.y(), sk.telegraphTtl);
+                        scheduleFx(sk.effectId, player.x(), player.y(), sk.telegraphTtl,
+                                   sk.telegraphColor ? sk.telegraphColor : telegraphColorFor(sk.damage),
+                                   static_cast<int>(bi));
                     else
                         spawnFx(sk.effectId, player.x(), player.y());
                     if (sk.telegraphFx >= 0)
@@ -389,34 +440,65 @@ void CGame::manageBosses(const uint32_t ticks)
             // lunge (Arachine's `bullet TILES_BLANK rate=5`), so gating on
             // the slot alone keeps Arachine/Beholder lunging. No SPECIAL1
             // slot (or rate=0) = never lunges.
+            // SPECIAL1 lunge telegraph plan S2: the gate no longer lunges
+            // on the spot — it shows the severity tell first and the lunge
+            // fires MONSTER_TELL_LEAD ticks later, so every attack is
+            // preceded by a clue.
             const bossSkill_t *s1 = special1Slot(bd);
-            if (s1 && s1->rate > 0 &&
-                boss.state() != CBoss::BossState::Attack &&
-                (boss.distance(player) <= boss.data()->distance_attack) &&
-                rng.range(0, s1->rate) == 0)
+            const bool slotArmed = s1 && s1->rate > 0 &&
+                                   boss.state() != CBoss::BossState::Attack;
+            bool lunge = false;
+            if (slotArmed && due != 0)
             {
-                // NEW: Compute direction to player
-                const Pos boss_pos = boss.worldPos(); // Full-tile position (m_x/2, m_y/2)
-                const Pos player_pos = player.pos();
-
-                const int deltaX = player_pos.x - boss_pos.x;
-                const int deltaY = player_pos.y - boss_pos.y;
-
-                // Determine facing direction
-                JoyAim facing = boss.getAim();
-                if (abs(deltaX) > abs(deltaY))
+                // tell already shown: fire on its expiry, and only while
+                // the player is still in reach — else the pending entry
+                // drops and the gate re-rolls later
+                if (ticks >= due)
                 {
-                    // Horizontal priority
-                    facing = (deltaX > 0) ? JoyAim::AIM_RIGHT : JoyAim::AIM_LEFT;
+                    due = 0;
+                    lunge = boss.distance(player) <= bd->distance_attack;
                 }
-                else
-                {
-                    // Vertical priority
-                    facing = (deltaY > 0) ? JoyAim::AIM_DOWN : JoyAim::AIM_UP;
-                }
-                boss.setAim(facing);
-                boss.setState(CBoss::BossState::Attack);
             }
+            else if (slotArmed &&
+                     (boss.distance(player) <= bd->distance_attack) &&
+                     rng.range(0, s1->rate) == 0)
+            {
+                // shipped tell (addendum 2026-12-13: SPECIAL1 lunges read as
+                // the emphasized yellow boss flash — no tile marker; only
+                // meteor/lightning SKILL_FX strikes get the red marker)
+                const int tellLead = static_cast<int>(getValStore(ID_MONSTER_TELL_LEAD));
+                const Pos bw = boss.worldPos(); // Full-tile position (m_x/2, m_y/2)
+                scheduleTell(bw.x, bw.y, tellLead, TELEGRAPH_YELLOW,
+                             static_cast<int>(bi));
+                due = ticks + static_cast<uint32_t>(tellLead);
+            }
+            if (lunge)
+            {
+                // face the player from the anchor-box centre: the
+                // walkbox-only anchor is a corner, so the old worldPos()
+                // delta turned Arachine away from an adjacent player
+                boss.setAim(boss.facingTo(player.pos()));
+                boss.setState(CBoss::BossState::Attack);
+                // SPECIAL1 lunges carry no cast fx/bullet, so the ini
+                // attack_sound (e.g. Beholder ray) fires on the lunge edge;
+                // all other bosses keep SOUND_NONE here (their casts own it)
+                playSound(bd->attack_sound);
+            }
+        }
+    }
+
+    // A goal boss finishing its death can complete the level, and nothing
+    // else calls checkClosure() at that moment: the diamond-side calls
+    // (consume/clearAttr/addHealth) all happened earlier, and the mixin's
+    // per-tick poll only runs when an exit tile exists. Without this edge,
+    // diamonds-before-boss levels never close. checkClosure() is a no-op
+    // until isLevelCompleted() holds, so polling every tick is safe.
+    for (const auto &b : m_bosses)
+    {
+        if (b.isDone() && b.isGoal())
+        {
+            checkClosure();
+            break;
         }
     }
 }
@@ -576,7 +658,8 @@ void CGame::handleMonsterV3(CActor &actor, const TileDef &def, const uint32_t ti
     if (actor.isPlayerThere(actor.getAim()))
     {
         // apply health damages
-        addHealth(def.health);
+        if (addHealth(def.health))
+            playSound(monsterVoiceFor(actor.tileID()).attack); // Track A contact voice
         if (def.ai & AI_STICKY)
         {
             return;
@@ -598,6 +681,14 @@ void CGame::handleMonsterV3(CActor &actor, const TileDef &def, const uint32_t ti
                 if (result != CPath::Result::Blocked)
                 {
                     const JoyAim aim = actor.getAim();
+                    // pre-fire tell (combat-cues B2): rate is periodic, so
+                    // pulse the shooter tile LEAD ticks ahead of the launch
+                    // tick; deterministic (recorder-safe)
+                    const int tellLead = static_cast<int>(getValStore(ID_MONSTER_TELL_LEAD));
+                    if (def.bullet && def.rate > tellLead &&
+                        ticks % def.rate == static_cast<unsigned>(def.rate - tellLead))
+                        scheduleTell(actor.x(), actor.y(), tellLead,
+                                     TELEGRAPH_YELLOW, -1);
                     if (!def.bullet || (def.rate && ticks % def.rate != 0))
                         return;
                     if (actor.canMove(aim))
@@ -641,7 +732,8 @@ void CGame::handleMonsterV3(CActor &actor, const TileDef &def, const uint32_t ti
             actor.isPlayerThere(g_dirs[i]))
         {
             // apply health damages
-            addHealth(def.health);
+            if (addHealth(def.health))
+                playSound(monsterVoiceFor(actor.tileID()).attack); // Track A contact voice
             if (def.ai & AI_FOCUS)
             {
                 actor.setAim(g_dirs[i]);
@@ -661,7 +753,8 @@ void CGame::handleDrone(CActor &actor, const TileDef &def)
     if (actor.isPlayerThere(actor.getAim()))
     {
         // apply health damages
-        addHealth(def.health);
+        if (addHealth(def.health))
+            playSound(monsterVoiceFor(actor.tileID()).attack); // Track A contact voice
         if (def.ai & AI_STICKY)
         {
             return;
@@ -912,6 +1005,9 @@ void CGame::blastRadius(const Pos &pos, const size_t radius, const int damage, s
                         // kill mob monsters: the cell already holds ground
                         // (identity left the stamp with P0), nothing to restore
                         deletedMonsters.emplace(id);
+                        // Track A death voice (tier by species; unvoiced
+                        // species and the ghost stay silent)
+                        playSound(monsterVoiceFor(actor.tileID()).die);
                         spawnFx(FX_SFX_EXPLOSION0, x, y);
                     }
                     else if (actor.type() == TYPE_ICECUBE)
@@ -969,6 +1065,7 @@ void CGame::handleEgg(CActor &actor, const TileDef &def)
         // micro-diff: the dragon overlay's transparent pixels show shell art
         m_map.set(actor.x(), actor.y(), TILES_EGG_CRACKED);
         actor.setTileID(tileID); // hatched identity travels with the actor (P0)
+        playSound(SOUND_EGG_HATCH);
     }
 }
 
@@ -1118,7 +1215,7 @@ bool CGame::queueRespawn(const CActor &actor)
             .tileID = actor.tileID(),
             .x = origin.x,
             .y = origin.y,
-            .delay = RESPAWN_DELAY,
+            .delay = getValStore(ID_RESPAWN_DELAY),
             .attr = actor.attr(),
             .active = active});
         LOGI("added spawn");

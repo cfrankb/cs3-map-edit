@@ -5,8 +5,7 @@
 
 bool automator_t::read(IFile &sfile)
 {
-    auto readfile = [&sfile](auto ptr, auto size) -> bool
-    {
+    auto readfile = [&sfile](auto ptr, auto size) -> bool {
         return sfile.read(ptr, size) == IFILE_OK;
     };
 
@@ -16,13 +15,14 @@ bool automator_t::read(IFile &sfile)
            readfile(&layerID, sizeof(layerID)) &&
            readfile(&ttl, sizeof(ttl)) &&
            readfile(&attr, sizeof(attr)) &&
-           readfile(&active, sizeof(active));
+           readfile(&active, sizeof(active)) &&
+           readfile(&is_reverse, sizeof(is_reverse)) &&
+           readfile(&is_reverse_origin, sizeof(is_reverse_origin));
 }
 
 bool automator_t::write(IFile &tfile) const
 {
-    auto writefile = [&tfile](auto ptr, auto size) -> bool
-    {
+    auto writefile = [&tfile](auto ptr, auto size) -> bool {
         return tfile.write(ptr, size) == IFILE_OK;
     };
 
@@ -32,13 +32,14 @@ bool automator_t::write(IFile &tfile) const
            writefile(&layerID, sizeof(layerID)) &&
            writefile(&ttl, sizeof(ttl)) &&
            writefile(&attr, sizeof(attr)) &&
-           writefile(&active, sizeof(active));
+           writefile(&active, sizeof(active)) &&
+           writefile(&is_reverse, sizeof(is_reverse)) &&
+           writefile(&is_reverse_origin, sizeof(is_reverse_origin));
 }
 
 bool spawn_t::read(IFile &sfile)
 {
-    auto readfile = [&sfile](auto ptr, auto size) -> bool
-    {
+    auto readfile = [&sfile](auto ptr, auto size) -> bool {
         return sfile.read(ptr, size) == IFILE_OK;
     };
 
@@ -52,8 +53,7 @@ bool spawn_t::read(IFile &sfile)
 
 bool spawn_t::write(IFile &tfile) const
 {
-    auto writefile = [&tfile](auto ptr, auto size) -> bool
-    {
+    auto writefile = [&tfile](auto ptr, auto size) -> bool {
         return tfile.write(ptr, size) == IFILE_OK;
     };
 

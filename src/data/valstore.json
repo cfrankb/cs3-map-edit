@@ -1,0 +1,218 @@
+{
+    "ID_FREEZE_TIMER": {
+        "value": 80,
+        "original_name": "FREEZE_TIMER",
+        "source": "src/game.cpp",
+        "description": "Freeze powerup duration in game ticks (S_FREEZE_TIMER)"
+    },
+    "ID_TIME_FREEZE_DELAY": {
+        "value": 120,
+        "original_name": "TIME_FREEZE_DELAY",
+        "source": "src/game.cpp",
+        "description": "Stop-time base duration in ticks; applied as (1 + (attr & 0xf)) * value into S_TIME_FREEZE_TIMER"
+    },
+    "ID_TIME_STOP_REVERB": {
+        "value": 40,
+        "original_name": "TIME_STOP_REVERB",
+        "source": "src/game.cpp",
+        "description": "F3 bell reverb re-ring cadence in freeze ticks while time is stopped"
+    },
+    "ID_GOD_MODE_TIMER": {
+        "value": 100,
+        "original_name": "GODMODE_TIMER",
+        "source": "src/game.cpp",
+        "description": "God mode duration in game ticks (S_GOD_MODE_TIMER)"
+    },
+    "ID_RAGE_TIMER": {
+        "value": 150,
+        "original_name": "RAGE_TIMER",
+        "source": "src/game.cpp",
+        "description": "Rage mode duration in game ticks (S_RAGE_TIMER)"
+    },
+    "ID_SUGAR_RUSH_BASE_DELAY": {
+        "value": 200,
+        "original_name": "EXTRASPEED_TIMER",
+        "source": "src/game.cpp",
+        "description": "Sugar rush extra-speed base duration in ticks; applied as value * 1.5 * sugarLevel into S_EXTRA_SPEED_TIMER"
+    },
+    "ID_POISON_DRAIN": {
+        "value": 2,
+        "original_name": "POISON_DRAIN",
+        "source": "src/game.cpp",
+        "description": "HP drained from the poison pool per drain tick"
+    },
+    "ID_POISON_INTERVAL": {
+        "value": 6,
+        "original_name": "POISON_INTERVAL",
+        "source": "src/game.cpp",
+        "description": "Game ticks between poison drain hits (S_POISON_NEXT)"
+    },
+    "ID_POISON_DEFAULT": {
+        "value": 32,
+        "original_name": "POISON_DEFAULT",
+        "source": "src/game.cpp",
+        "description": "Poison pool HP queued by one poison tile hit"
+    },
+    "ID_POISON_TRAP_DAMAGE": {
+        "value": 16,
+        "original_name": "POISON_TRAP_DAMAGE",
+        "source": "src/game.cpp",
+        "description": "Poison pool HP queued by one poison trap hit"
+    },
+    "ID_TRAP_DAMAGE": {
+        "value": -16,
+        "original_name": "TRAP_DAMAGE",
+        "source": "src/game.cpp",
+        "description": "Direct health delta applied by a trap tile hit"
+    },
+    "ID_CLOSURE_TIMER": {
+        "value": 7,
+        "original_name": "CLOSURE_TIMER",
+        "source": "src/game.cpp",
+        "description": "Level exit closure duration in ticks (S_CLOSURE_TIMER); mirrored in tests/unit/t_game.cpp"
+    },
+    "ID_RESPAWN_DELAY": {
+        "value": 30,
+        "original_name": "RESPAWN_DELAY",
+        "source": "src/game_ai.cpp",
+        "description": "Monster spawn respawn countdown in ticks"
+    },
+    "ID_MAX_SUGAR_RUSH_LEVEL": {
+        "value": 5,
+        "original_name": "MAX_SUGAR_RUSH_LEVEL",
+        "source": "src/game.h",
+        "description": "Cap on S_SUGAR_LEVEL / sugar rush multiplier and sugar cube meter (SUGAR_CUBES in src/engine.h)"
+    },
+    "ID_HINT_SILENCE_MIN": {
+        "value": 120,
+        "original_name": "HINT_SILENCE_MIN",
+        "source": "src/game.cpp",
+        "description": "Secret-shimmer hint silence lower bound in ticks (5 s at 24 Hz), manageSecretShimmer"
+    },
+    "ID_HINT_SILENCE_MAX": {
+        "value": 600,
+        "original_name": "HINT_SILENCE_MAX",
+        "source": "src/game.cpp",
+        "description": "Secret-shimmer hint silence upper bound in ticks (25 s at 24 Hz; range() is exclusive)"
+    },
+    "ID_EVENT_COUNTDOWN_DELAY": {
+        "value": 24,
+        "original_name": "EVENT_COUNTDOWN_DELAY",
+        "source": "src/engine.h",
+        "description": "Event countdown banner hold in ticks (TICK_RATE = 1 s)"
+    },
+    "ID_MSG_COUNTDOWN_DELAY": {
+        "value": 144,
+        "original_name": "MSG_COUNTDOWN_DELAY",
+        "source": "src/engine.h",
+        "description": "Event message countdown hold in ticks (6 s)"
+    },
+    "ID_TRAP_MSG_COUNTDOWN_DELAY": {
+        "value": 48,
+        "original_name": "TRAP_MSG_COUNTDOWN_DELAY",
+        "source": "src/engine.h",
+        "description": "Trap message countdown hold in ticks (2 s)"
+    },
+    "ID_INTRO_DELAY": {
+        "value": 72,
+        "original_name": "INTRO_DELAY",
+        "source": "src/engine.h",
+        "description": "Intro sequence delay in ticks (3 s)"
+    },
+    "ID_HISCORE_DELAY": {
+        "value": 120,
+        "original_name": "HISCORE_DELAY",
+        "source": "src/engine.h",
+        "description": "Hi-score screen dwell delay in ticks (5 s)"
+    },
+    "ID_MONSTER_TELL_LEAD": {
+        "value": 8,
+        "original_name": "MONSTER_TELL_LEAD",
+        "source": "src/game_ai.cpp",
+        "description": "Pre-fire YELLOW attack tell lead in ticks (~1/3 s at 24 Hz); SPECIAL1 lunges and monster bullet tells"
+    },
+    "ID_CAST_TELL_TTL": {
+        "value": 6,
+        "original_name": "(inline literal)",
+        "source": "src/game_ai.cpp",
+        "description": "Yellow caster-glow tell ticks on boss bullet casts (glow from the cast tick, no lead)"
+    },
+    "ID_TELEGRAPH_TTL": {
+        "value": 18,
+        "original_name": "telegraphTtl",
+        "source": "src/bossdata.cpp",
+        "description": "Warning-marker lead in ticks before LIGHTNING_STRIKE/METEOR SKILL_FX strikes (per-skill field; 0 = legacy immediate, no warning)"
+    },
+    "ID_DEFAULT_PLAYER_SPEED": {
+        "value": 3,
+        "original_name": "DEFAULT_PLAYER_SPEED",
+        "source": "src/game.cpp",
+        "description": "Normal player movement speed (px per tick)"
+    },
+    "ID_FAST_PLAYER_SPEED": {
+        "value": 2,
+        "original_name": "FAST_PLAYER_SPEED",
+        "source": "src/game.cpp",
+        "description": "Player speed while S_EXTRA_SPEED_TIMER active (lower = faster step time)"
+    },
+    "ID_MAX_SHIELDS": {
+        "value": 2,
+        "original_name": "MAX_SHIELDS",
+        "source": "src/game.cpp",
+        "description": "Cap on S_SHIELD pickup count and damage-mitigation divisor"
+    },
+    "ID_MAX_FACTOR": {
+        "value": 4,
+        "original_name": "MAX_FACTOR",
+        "source": "src/game.cpp",
+        "description": "Damage formula divisor: hpToken = hp * (MAX_FACTOR - shields) * (1 + skill) / MAX_FACTOR; keep >= ID_MAX_SHIELDS"
+    },
+    "ID_BARREL_TTL": {
+        "value": 20,
+        "original_name": "BARREL_TTL",
+        "source": "src/game.cpp",
+        "description": "Spawned barrel/ projectile time-to-live in ticks"
+    },
+    "ID_ICE_CUBE_DAMAGE": {
+        "value": 16,
+        "original_name": "ICE_CUBE_DAMAGE",
+        "source": "src/game_ai.cpp",
+        "description": "Boss damage dealt by a shattering ice cube"
+    },
+    "ID_MAX_HEALTH": {
+        "value": 200,
+        "original_name": "MAX_HEALTH",
+        "source": "src/game.cpp",
+        "description": "maxHealth() base before skill scaling: MAX_HEALTH / (1 + skill)"
+    },
+    "ID_DEFAULT_HEALTH": {
+        "value": 64,
+        "original_name": "DEFAULT_HEALTH",
+        "source": "src/game.cpp",
+        "description": "Player health at game/level start"
+    },
+    "ID_DEFAULT_LIVES": {
+        "value": 5,
+        "original_name": "DEFAULT_LIVES",
+        "source": "src/game.cpp",
+        "description": "Starting lives seed; setDefaultLives() (game.cfg) wins when configured"
+    },
+    "ID_LEVEL_BONUS": {
+        "value": 500,
+        "original_name": "LEVEL_BONUS",
+        "source": "src/game.cpp",
+        "description": "Score awarded on level completion, plus leftover HP"
+    },
+    "ID_SCORE_LIFE": {
+        "value": 5000,
+        "original_name": "SCORE_LIFE",
+        "source": "src/game.cpp",
+        "description": "Score needed for an extra life; scaled by (1 + skill)"
+    },
+    "ID_MAX_LIVES": {
+        "value": 99,
+        "original_name": "MAX_LIVES",
+        "source": "src/game.cpp",
+        "description": "Life counter cap"
+    }
+}

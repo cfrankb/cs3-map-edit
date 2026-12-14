@@ -157,7 +157,16 @@ public:
     // forwarders: their only callers live here and in the test oracles).
     void flashScreen(CFrame &bitmap);
     void plotLine(CFrame &bitmap, int x0, int y0, const int x1, const int y1, const Color color);
-    void tintTelegraphTile(CFrame &bitmap, const int tx, const int ty, const int viewLeft, const int viewTop);
+    void tintTelegraphTile(CFrame &bitmap, const int tx, const int ty, const int viewLeft, const int viewTop,
+                           const uint8_t color);
+    // blend opaque pixels in the rect num/den toward tint (0xRRGGBB): the SW
+    // stand-in for hw's alpha-blended fills (parity gap 4); shared by the
+    // telegraph hint tint, the low-health breath and the door-deny blink.
+    void blendTint(CFrame &bitmap, int x, int y, int w, int h,
+                   const uint32_t tint, const int num, const int den);
+    // charge-glow additive re-blit (parity gap 6, mirrors EngineHW::drawGlowBlit)
+    void addGlowBlit(CFrame &bitmap, CFrame &sprite, const int x, const int y,
+                     const uint8_t color, const int ttl, const bool flipX = false);
     CFrame *tile2Frame(const uint16_t tileID);
     // player frame + tints, drawn from the player actor (P0 identity detach)
     CFrame *player2Frame(ColorMask &colorMask, std::unordered_map<uint32_t, uint32_t> *&colorMap);
@@ -215,11 +224,14 @@ protected:
     void drawActorSprite(CFrame &bitmap, const viewGeometry_t &g, CFrame *tile,
                          int worldX, int worldY,
                          ColorMask colorMask = COLOR_NOCHANGE,
-                         std::unordered_map<uint32_t, uint32_t> *colorMap = nullptr)
+                         std::unordered_map<uint32_t, uint32_t> *colorMap = nullptr,
+                         const int shakeX = 0, const int shakeY = 0)
     {
         int px = 0;
         int py = 0;
         spritePxOrigin(g, worldX, worldY, px, py);
+        px += shakeX;
+        py += shakeY;
         rect_t rect{.x = 0, .y = 0, .width = tile->width(), .height = tile->height()};
         if (px < 0)
         {
@@ -254,6 +266,10 @@ protected:
 
     CFrame m_frame;
     CFrame *m_sceneTarget = nullptr;
+    // viewport shake offset (parity gap 1, mirrors EngineHW::m_viewShake*):
+    // set in drawViewPortDynamic, read by the boss pass, zeroed after
+    int m_viewShakeX = 0;
+    int m_viewShakeY = 0;
     void *m_sdlRenderer = nullptr;
     void *m_texture = nullptr;
 };

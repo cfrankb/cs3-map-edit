@@ -22,6 +22,7 @@
 #include <string>
 #include <set>
 #include <unordered_map>
+#include <utility>
 #include <memory>
 #include "actor.h"
 #include "map.h"
@@ -147,7 +148,11 @@ public:
     int lives() const;
     int health() const;
     // public so tests can observe damage (see t_game_ai)
-    void addHealth(const int hp, const bool silent = false, const bool hitRing = true);
+    // returns true when damage actually landed (past the closure/god-mode/
+    // i-frame gate) — lets callers cue the attacker, see monster contact
+    // ignoreShield: skip the S_SHIELD mitigation (poison drains, spec P8)
+    bool addHealth(const int hp, const bool silent = false, const bool hitRing = true,
+                   const bool ignoreShield = false);
     void addPoison(const int amount); // adds to the S_POISON drain pool (see docs/plans/poison-damage-plan.md)
     bool isPoisoned() const;
     int sugar() const;
@@ -185,21 +190,31 @@ public:
     // pending strikes, the boss just recasts.
     struct pendingFx_t
     {
-        int16_t effectId;
-        int16_t tileX;
+        int16_t effectId; // -1 = tell-only entry (telegraph/glow, no strike spawns)
+        int16_t tileX;    // -1 = no target tile (boss bullet muzzle tell)
         int16_t tileY;
         int16_t ticks;
+        uint8_t glowColor = TELEGRAPH_NONE;  // combat-cues B3: caster charge glow
+        int16_t glowCaster = -1;             // boss-list index while glowing; -1 = tile tell
     };
-    void scheduleFx(const int effectID, const int tileX, const int tileY, const int ticks);
+    void scheduleFx(const int effectID, const int tileX, const int tileY, const int ticks,
+                    const uint8_t telegraphColor = TELEGRAPH_RED, const int glowCaster = -1);
+    // tell-only pending entry: telegraph tile and/or caster glow, no fx spawn
+    void scheduleTell(const int tileX, const int tileY, const int ticks,
+                      const uint8_t telegraphColor, const int glowCaster);
     const std::vector<pendingFx_t> &pendingFx() const { return m_pendingFx; }
     void tickFx();
-    // B2 secret-proximity shimmer (feedback-cues-skip-notes.md §4): dim
-    // FX_KEY_GLOW motes breathe in-phase on the unopened cells sharing a
-    // secret attr (0x40-4f) while the player stands near any cell of that
-    // attr group. The shared attr value IS the trigger-to-passage link, so
-    // one pulse across the group draws the relation; opened secrets
-    // clearAttr() themselves and stop hinting.
-    void manageSecretShimmer(const uint32_t ticks);
+    // B2 secret hint cadence (docs/plans/secret-hint-cadence-plan.md,
+    // ruling 2026-12-09): when any cell of a secret attr (0x40-4f) group
+    // enters the view tile rect, the whole unopened group pulses once with
+    // in-phase FX_KEY_GLOW motes; the cue lasts at most 1 s (the motes'
+    // own ttl) and then stays silent for a random 5-25 s. The hint ends
+    // when the attr is removed (opened secrets clearAttr() themselves).
+    // @param ticks caller-owned gameplay tick clock (cooldowns decrement
+    // per call; the value itself is unused)
+    // @param viewTiles current view tile rect (left/top inclusive,
+    // right/bottom exclusive)
+    void manageSecretShimmer(const uint32_t ticks, const fxView_t &viewTiles);
     void getFxToDraw(const fxView_t &view, const bool front,
                      std::vector<fxDraw_t> &out) const;
     static CGame *getGame();
@@ -229,6 +244,8 @@ public:
     // D26/P2: plural bucket accessor (key -> actor indices). The pointer
     // is valid until the next grid mutation; nullptr when the cell is empty.
     const std::vector<int> *findMonstersAt(const int x, const int y) const;
+    // pressure pads: player cell or a live monster occupies the tile cell
+    bool spriteAt(const int x, const int y) const;
     void deleteMonster(const int i);
     static Random &getRandom();
     static bool validateSignature(const char *signature, const uint32_t version);
@@ -279,6 +296,18 @@ private:
     std::vector<CBoss> m_bosses;
     std::vector<fx_t> m_fx;
     std::vector<pendingFx_t> m_pendingFx; // telegraph countdowns; not saved
+    // SPECIAL1 lunge telegraph (docs/plans/special1-lunge-telegraph-plan.md
+    // S1): pending told lunges keyed by boss-list index; due tick, 0 =
+    // none. Transient: NOT saved, cleared on level reset like m_pendingFx.
+    uint32_t &lungeDue(const size_t i)
+    {
+        if (m_bossLungeDue.size() <= i)
+            m_bossLungeDue.resize(i + 1, 0);
+        return m_bossLungeDue[i];
+    }
+    std::vector<uint32_t> m_bossLungeDue;
+    std::vector<std::pair<uint8_t, int16_t>>
+        m_secretHints; // secret hint cooldowns (attr, ticks); not saved
     uint32_t m_fxTick = 0;                // free-running fx clock (poison aura); not saved
     CActor m_player;
     CMapArch *m_mapArch = nullptr;
@@ -303,6 +332,9 @@ private:
     void setQuiet(bool state);
     void updateMonsterGrid(const CActor &actor, const int index);
     void manageTrigger(const int x, const int y, const uint8_t attr);
+    // freeze trap mechanic: S_FREEZE_TIMER + banner + shatter cue; shared by
+    // the ATTR_FREEZE_TRAP trigger and the ICE_SPIKE skill's landing hit
+    void freezePlayer();
 
     CGame();
     int clearAttr(const uint8_t attr);

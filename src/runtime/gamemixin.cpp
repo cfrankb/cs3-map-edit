@@ -38,6 +38,7 @@
 #include "attr.h"
 #include "logger.h"
 #include "strhelper.h"
+#include "valstore.h"
 #include "filemacros.h"
 #include "defaults.h"
 #include "boss.h"
@@ -155,7 +156,7 @@ void CGameMixin::mainLoop()
             }
             m_scoreRank = rankUserScore();
             m_recordScore = m_scoreRank != INVALID;
-            m_countdown = HISCORE_DELAY;
+            m_countdown = getValStore(ID_HISCORE_DELAY);
             game.setMode(CGame::MODE_HISCORES);
 #if defined(__ANDROID__)
             if (m_recordScore)
@@ -422,7 +423,11 @@ void CGameMixin::stepGamePlay(const uint8_t *joyState)
         game.manageMonsters(m_ticks);
         game.manageBosses(m_ticks);
         game.manageSpawns(m_ticks);
-        game.manageSecretShimmer(m_ticks);
+        // B2 hint cadence: the mixin's own camera gives the tile rect, so
+        // HW and SW paths get the identical game-side trigger.
+        const viewGeometry_t vg = viewGeometry();
+        game.manageSecretShimmer(
+            m_ticks, fxView_t{vg.mx, vg.my, vg.mx + vg.viewCols, vg.my + vg.viewRows});
         game.tickFx();
         // P3 pixel transit (D30 R3): one visual step per tick, after the
         // manage* commits so a tick-T commit draws pxAt(1) in tick T.
@@ -555,7 +560,7 @@ void CGameMixin::restartGame()
 
 void CGameMixin::startCountdown(int f)
 {
-    m_countdown = f * INTRO_DELAY;
+    m_countdown = f * static_cast<int>(getValStore(ID_INTRO_DELAY));
 }
 
 void CGameMixin::init(CMapArch *maparch, const int index)
@@ -1172,15 +1177,15 @@ void CGameMixin::manageCurrentEvent()
         m_currentEvent = m_game->getEvent();
         if (m_currentEvent >= MSG0)
         {
-            m_eventCountdown = MSG_COUNTDOWN_DELAY;
+            m_eventCountdown = getValStore(ID_MSG_COUNTDOWN_DELAY);
         }
         else if (m_currentEvent == EVENT_TRAP || m_currentEvent == EVENT_FREEZE)
         {
-            m_eventCountdown = TRAP_MSG_COUNTDOWN_DELAY;
+            m_eventCountdown = getValStore(ID_TRAP_MSG_COUNTDOWN_DELAY);
         }
         else if (m_currentEvent)
         {
-            m_eventCountdown = EVENT_COUNTDOWN_DELAY;
+            m_eventCountdown = getValStore(ID_EVENT_COUNTDOWN_DELAY);
         }
     }
     else

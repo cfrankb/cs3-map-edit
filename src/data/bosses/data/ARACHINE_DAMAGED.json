@@ -1,0 +1,20 @@
+{
+    "frame": {
+        "cols": 12,
+        "height": 112,
+        "width": 144
+    },
+    "hitboxes": [
+    ],
+    "imagePath": "/home/cfrankb/toolkit/gcc/private_tools/sheet/out/arachine/ARACHINE_DAMAGED.png",
+    "referenceBoxes": [
+        {
+            "color": "#ffffff00",
+            "h": 80,
+            "name": "reference",
+            "w": 112,
+            "x": 16,
+            "y": 16
+        }
+    ]
+}

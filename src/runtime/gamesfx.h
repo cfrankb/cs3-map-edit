@@ -163,6 +163,22 @@ struct fxView_t
     int bottom;
 };
 
+// telegraph severity colors (combat-cues plan B1, ruling 2026-12-09):
+// bullet attacks tell YELLOW, heavy skills (damage >= threshold) tell RED
+enum TelegraphColor : uint8_t
+{
+    TELEGRAPH_NONE,
+    TELEGRAPH_RED,
+    TELEGRAPH_YELLOW,
+};
+
+constexpr int TELEGRAPH_RED_DAMAGE = 12;
+
+inline uint8_t telegraphColorFor(const int damage)
+{
+    return damage >= TELEGRAPH_RED_DAMAGE ? TELEGRAPH_RED : TELEGRAPH_YELLOW;
+}
+
 // renderer-facing draw entry (never serialized); frameID is fx-sheet-relative
 struct fxDraw_t
 {
@@ -171,8 +187,9 @@ struct fxDraw_t
     uint16_t frameID;
     int16_t ox; // origin tile (fx_t.ox/oy; -1 = unavailable)
     int16_t oy;
-    bool telegraph; // front pass only: skill fx in its lead-in frames ->
-                    // renderer paints the red target-tile hint placeholder
+    uint8_t telegraphColor = TELEGRAPH_NONE; // front pass only: skill fx in
+    // its lead-in frames -> renderer paints the severity-colored target-tile
+    // hint placeholder (RED/YELLOW; NONE = no hint, draw the fx frame)
     uint8_t sheet = FX_SHEET_FX; // FxSheet: frameset frameID indexes into
 };
 

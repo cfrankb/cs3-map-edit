@@ -67,6 +67,12 @@ std::vector<fxData_t> g_fxData = {
     {.id = FX_VINE_LASH, .sheet = 0, .speed = 4, .flags = FX_ONESHOT, .ttl = 0, .w = 48, .h = 48, .back = {0, 0}, .front = {FX_VINE_LASH_BASEID, FX_VINE_LASH_FRAMES}, .onEnd = nullptr},
     // A2 locked-door key hint (loops out its ttl on the bump)
     {.id = FX_KEY_GLOW, .sheet = 0, .speed = 6, .flags = FX_REPEATABLE, .ttl = 24, .w = 48, .h = 48, .back = {0, 0}, .front = {FX_KEY_GLOW_BASEID, FX_KEY_GLOW_FRAMES}, .onEnd = nullptr},
+    // combat-cues Track V telegraph target marker (pvfx target-mark): the
+    // renderers blit both color rows straight off the sheet from the
+    // telegraph draw entries, so this row is never spawned -- it exists to
+    // keep g_fxData parallel with the generated Fx ids (the FX_SFX_* block
+    // follows at MAX_FX). YELLOW row: FX_TARGET_MARK_YELLOW_BASEID.
+    {.id = FX_TARGET_MARK, .sheet = 0, .speed = 4, .flags = FX_REPEATABLE, .ttl = 18, .w = 68, .h = 68, .back = {0, 0}, .front = {FX_TARGET_MARK_RED_BASEID, FX_TARGET_MARK_RED_FRAMES}, .onEnd = nullptr},
     // classic sfx dialect hosts (C6/P4): 16px animz sequences at animator
     // global speed (animate() every 3 ticks), lockstep phase (D19), and the
     // retired SfxTimeout constants as ttl; pixel-identical to sfx_t.

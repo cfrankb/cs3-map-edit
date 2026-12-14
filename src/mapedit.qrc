@@ -77,5 +77,6 @@
         <file>data/pixels/sfx.png</file>
         <file>data/pixels/sheet2.obl</file>
         <file>data/bosses/data/ARACHINE_ATTACK.json</file>
+        <file>data/valstore.json</file>
     </qresource>
 </RCC>

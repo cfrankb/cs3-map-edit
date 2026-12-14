@@ -23,5 +23,6 @@ enum Fx : uint16_t
     FX_WHIRLPOOL,  // 114..121
     FX_VINE_LASH,  // 122..128
     FX_KEY_GLOW,  // 129..134
+    FX_TARGET_MARK,  // red 135..150 + yellow 151..166
     MAX_FX
 };

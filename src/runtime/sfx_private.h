@@ -44,4 +44,8 @@ enum FxLayer
     FX_VINE_LASH_FRAMES = 7,
     FX_KEY_GLOW_BASEID = 129,  // feedback_gathering/key_glow.png:48
     FX_KEY_GLOW_FRAMES = 6,
+    FX_TARGET_MARK_RED_BASEID = 135,  // pvfx-foundry-thirteen-spritesheets/effects/status/target-mark/lit/grid/sprite-sheet.png:68,68@16
+    FX_TARGET_MARK_RED_FRAMES = 16,
+    FX_TARGET_MARK_YELLOW_BASEID = 151,  // pvfx_gathering/target_mark_yellow.png:68,68@16
+    FX_TARGET_MARK_YELLOW_FRAMES = 16,
 };

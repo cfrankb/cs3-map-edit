@@ -33,6 +33,7 @@
 #include "filemacros.h"
 #include "map.h"
 #include "tilesdefs.h"
+#include "sounds.h"
 
 namespace BossPrivate
 {
@@ -97,17 +98,23 @@ std::vector<HitResult> CBoss::testHitbox1(const CMap &map,
                         hbMain.width, hbMain.height,
                         static_cast<int>(BossData::HitBoxType::MAIN)});
 
-    // Secondary hitboxes (relative to main, half-tiles). On a mirrored
-    // aim the frame is the twin direction's, so reflect each authored box
-    // in boss space: x -> -x - width (plan boss-aims3-mirror §2).
+    // Secondary hitboxes (relative to the anchor cell, half-tiles). On a
+    // mirrored aim the frame is the twin direction's, so reflect each
+    // authored box about the anchor-box centre x -> 2*(m_x + width/2) - x
+    // - width (plan boss-aims3-mirror §2, centre-axis ruling 2026-12-11).
     const bool mirrored = isMirrored();
+    const hitbox_t &anchor = m_bossData->anchorBox();
     const sprite_hitbox_t *hbData = getHitboxes(m_bossData->sheet, currentFrame());
     for (int i = 0; hbData != nullptr && i < hbData->count; ++i)
     {
         const hitbox_t &c = hbData->hitboxes[i];
+        if (c.type == static_cast<int>(BossData::HitBoxType::WALK))
+            continue; // motion-only walkbox entry; never damages (plan
+                      // docs/plans/arachine-hurtbox-walkbox-plan.md §4)
         const hitbox_t hb{
-            mirrored ? m_x - (c.x - hbMain.x) - c.width : m_x + c.x - hbMain.x,
-            m_y + c.y - hbMain.y,
+            mirrored ? m_x + anchor.x + anchor.width - c.x - c.width
+                     : m_x + c.x - anchor.x,
+            m_y + c.y - anchor.y,
             c.width,
             c.height,
             c.type};
@@ -169,10 +176,59 @@ std::vector<HitResult> CBoss::testHitbox1(const CMap &map,
 bool CBoss::canMove(const JoyAim aim) const
 {
     const CMap &map = CGame::getMap();
-    const int w = m_bossData->hitbox.width;  // half-tiles
-    const int h = m_bossData->hitbox.height; // half-tiles
     const int maxX = map.width() * BOSS_GRANULAR_FACTOR;
     const int maxY = map.height() * BOSS_GRANULAR_FACTOR;
+
+    // Probed footprint (half-tiles): the anchor box shifted by offX/offY
+    // and grown by the walkbox mode (plan
+    // docs/plans/arachine-hurtbox-walkbox-plan.md §4). WALKBOX_NORMAL
+    // keeps the legacy (m_x, m_y, hitbox.w, hitbox.h) arithmetic
+    // bit-identical.
+    const hitbox_t &hbMain = m_bossData->hitbox;
+    int w = hbMain.width;  // half-tiles
+    int h = hbMain.height; // half-tiles
+    int offX = 0;
+    int offY = 0;
+    const bool mirrored = isMirroredAim(aim);
+    switch (m_bossData->walkboxMode)
+    {
+    case BossData::WALKBOX_STATIC:
+        // the declared rect is the anchor: constant cell geometry, never
+        // mirrored (per-frame secondary boxes and aim flipping must not
+        // move the walkbox -- that is what keeps movement coherent)
+        w = m_bossData->walkbox.width;
+        h = m_bossData->walkbox.height;
+        // walkbox-only anchor (anchorBox() falls back here, hitbox line
+        // zero): m_x/m_y already sit at the authored rect's origin, so the
+        // loader's (v - hitbox.x/y) shift must not be added on top again
+        // (planBossDraw anchors the cell at m - anchor.x; adding walkbox.x
+        // here shifted the movement box 16px down-right of the drawn box
+        // and caught walls early -- Arachine regression 2026-12-11)
+        if (m_bossData->hitbox.width || m_bossData->hitbox.height)
+        {
+            offX = m_bossData->walkbox.x;
+            offY = m_bossData->walkbox.y;
+        }
+        break;
+    case BossData::WALKBOX_COMBINED:
+    case BossData::WALKBOX_CUSTOM:
+    {
+        // margin quads are anchor-box supersets by construction; a
+        // mirrored-horizontal aim swaps left/right (twin art is flipped)
+        const BossData::walkQuad_t *q = walkQuadFor(aim);
+        int left = q != nullptr ? q->left : 0;
+        int right = q != nullptr ? q->right : 0;
+        if (mirrored)
+            std::swap(left, right);
+        offX = -left;
+        offY = -(q != nullptr ? q->top : 0);
+        w += left + right;
+        h += (q != nullptr ? q->top : 0) + (q != nullptr ? q->bottom : 0);
+        break;
+    }
+    default: // WALKBOX_NORMAL
+        break;
+    }
 
     int next_x = m_x;
     int next_y = m_y;
@@ -194,22 +250,25 @@ bool CBoss::canMove(const JoyAim aim) const
         LOGW("invalid aim: %.2x on %d", aim, __LINE__);
         return false;
     }
-    if (next_x < 0 || next_y < 0 ||
-        next_x + w > maxX || next_y + h > maxY)
+    // box origins; negative edges fail the bounds check before any tile
+    // division, keeping the hitbox trunc==floor contract intact
+    const int bx = next_x + offX;
+    const int by = next_y + offY;
+    if (bx < 0 || by < 0 || bx + w > maxX || by + h > maxY)
         return false;
 
     // The hitbox spans several world tiles; every tile it would *newly*
     // cover must be non-solid. Checking only the anchor tile's row/column
     // let a half-tile step slide the hitbox's far edge into a blocking
     // tile (e.g. a static ice cube the boss then collided with).
-    const int nx1 = next_x / BOSS_GRANULAR_FACTOR;
-    const int nx2 = (next_x + w - 1) / BOSS_GRANULAR_FACTOR;
-    const int ny1 = next_y / BOSS_GRANULAR_FACTOR;
-    const int ny2 = (next_y + h - 1) / BOSS_GRANULAR_FACTOR;
-    const int ox1 = m_x / BOSS_GRANULAR_FACTOR;
-    const int ox2 = (m_x + w - 1) / BOSS_GRANULAR_FACTOR;
-    const int oy1 = m_y / BOSS_GRANULAR_FACTOR;
-    const int oy2 = (m_y + h - 1) / BOSS_GRANULAR_FACTOR;
+    const int nx1 = bx / BOSS_GRANULAR_FACTOR;
+    const int nx2 = (bx + w - 1) / BOSS_GRANULAR_FACTOR;
+    const int ny1 = by / BOSS_GRANULAR_FACTOR;
+    const int ny2 = (by + h - 1) / BOSS_GRANULAR_FACTOR;
+    const int ox1 = (m_x + offX) / BOSS_GRANULAR_FACTOR;
+    const int ox2 = (m_x + offX + w - 1) / BOSS_GRANULAR_FACTOR;
+    const int oy1 = (m_y + offY) / BOSS_GRANULAR_FACTOR;
+    const int oy2 = (m_y + offY + h - 1) / BOSS_GRANULAR_FACTOR;
 
     for (int ty = ny1; ty <= ny2; ++ty)
     {
@@ -323,15 +382,11 @@ void CBoss::animate()
     }
 }
 
-int CBoss::currentFrame() const
+int CBoss::aimSlot(const JoyAim aim) const
 {
-    const boss_seq_t *seq = getCurrentSeq();
-    if (seq == nullptr)
-        return 0;
     // aims are validated/warned at load (bossdata build); clamp kept here
     // as defense-in-depth so the modulo can never divide by zero.
     const int aims = m_bossData->aims > 0 ? m_bossData->aims : 1;
-    int normalizedAim = 0;
     if (aims == 3)
     {
         // aims-3 layout (plan docs/plans/boss-aims3-mirror-plan.md §2):
@@ -339,15 +394,42 @@ int CBoss::currentFrame() const
         // LEFT and RIGHT; data->mirror says which of them is the flipped
         // copy (see isMirrored()). AIM_NONE (never-moved/just-restored)
         // and any out-of-range aim normalise to UP, the slot-0 convention.
-        normalizedAim = (m_aim == AIM_UP || m_aim == AIM_DOWN) ? static_cast<int>(m_aim)
-                      : (m_aim < TOTAL_AIMS ? 2 : 0);
+        return (aim == AIM_UP || aim == AIM_DOWN) ? static_cast<int>(aim)
+               : (aim < TOTAL_AIMS ? 2 : 0);
     }
-    else
-    {
-        normalizedAim = m_aim % aims;
-    }
-    const int baseFrame = seq->base + seq->lenght * normalizedAim;
+    return static_cast<int>(aim) % aims;
+}
+
+int CBoss::currentFrame() const
+{
+    const boss_seq_t *seq = getCurrentSeq();
+    if (seq == nullptr)
+        return 0;
+    const int baseFrame = seq->base + seq->lenght * aimSlot(m_aim);
     return baseFrame + m_framePtr;
+}
+
+const BossData::walkQuad_t *CBoss::walkQuadFor(const JoyAim aim) const
+{
+    // most specific first: the probed aim's current-frame quad, else the
+    // aim-family aggregate, else nullptr (zero margins) — a plain int
+    // table read for the pathfinding probes (plan arachine §4)
+    const bossData_t *d = m_bossData;
+    if (d->walkQuads == nullptr)
+        return nullptr;
+    const int slot = aimSlot(aim);
+    const int aggKey = -(slot + 1);
+    const int frameKey = d->sheet * BossData::SHEET_SPACER +
+                         d->moving.base + d->moving.lenght * slot + m_framePtr;
+    const BossData::walkQuad_t *agg = nullptr;
+    for (int i = 0; i < d->walkQuadCount; ++i)
+    {
+        if (d->walkQuads[i].key == frameKey)
+            return &d->walkQuads[i];
+        if (d->walkQuads[i].key == aggKey)
+            agg = &d->walkQuads[i];
+    }
+    return agg;
 }
 
 void CBoss::warnAsymAnchor(const int frameWidthPx, const int grid) const
@@ -389,17 +471,27 @@ bool CBoss::sustainDamage(const int lostHP)
 {
     bool justDied = false;
     m_hp = std::max(m_hp - std::max(lostHP, 0), 0); // a negative lostHP must not heal past maxHp (audit 332)
+    // Track A pain/death voices (combat-cues plan A3.4), now per-boss
+    // ini-overridable (hurt_sound/death_sound; generic defaults). b1
+    // Ghost is "silent until further notice" (maintainer ruling
+    // 2026-12-09): hard guard stays as the ruling's safety net.
+    const bool voiced = m_bossData->type != 0xb1;
     if (m_hp == 0)
     {
         if (m_state != Death)
         {
             justDied = true;
             setState(Death);
+            if (voiced)
+                CGame::getGame()->playSound(m_bossData->death_sound);
         }
     }
     else
     {
+        const bool firstHurt = m_state != Hurt; // state-machine recovery rate-limits the ouch
         setState(Hurt);
+        if (voiced && firstHurt)
+            CGame::getGame()->playSound(m_bossData->hurt_sound);
     }
     return justDied;
 }

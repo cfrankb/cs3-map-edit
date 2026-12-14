@@ -59,6 +59,7 @@ const NameValue kColors[] = {
     _N(DARK_BROWN2),
 };
 
+extern const NameValue kSounds[];
 const NameValue kSounds[] = {
     _N(SOUND_NONE),
     _N(SOUND_GRUUP),
@@ -97,6 +98,29 @@ const NameValue kSounds[] = {
     _N(SOUND_VINE_HISS),
     _N(SOUND_MONSTER_WAKE),
     _N(SOUND_MONSTER_WAKE2),
+    _N(SOUND_WEIRD_04),
+    _N(SOUND_WEIRD_05),
+    _N(SOUND_INSECT_ATTACK),
+    _N(SOUND_TEDDY_ATTACK),
+    _N(SOUND_OCTOPUS_ATTACK),
+    _N(SOUND_MUSH_ATTACK),
+    _N(SOUND_EGG_HATCH),
+    _N(SOUND_MON_DIE_SM),
+    _N(SOUND_MON_DIE_MD),
+    _N(SOUND_MON_DIE_HV),
+    _N(SOUND_BOSS_HURT),
+    _N(SOUND_BOSS_DIE),
+    _N(SOUND_BOSS_BEHOLDER_RAY),
+    _N(SOUND_SCREAM_01),
+    _N(SOUND_SCREAM_02),
+    _N(SOUND_WEIRD_01_CR),
+    _N(SOUND_WEIRD_03_CR),
+    _N(SOUND_ALIEN_03),
+    _N(SOUND_ALIEN_04),
+    _N(SOUND_MONSTER_01),
+    _N(SOUND_MONSTER_07),
+    _N(SOUND_BOSS_ARACHINE_HISS),
+    _N(SOUND_BOSS_ARACHINE_HISS_ALT),
     _N(SOUND_COUNT),
 };
 

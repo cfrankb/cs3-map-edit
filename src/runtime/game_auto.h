@@ -12,6 +12,9 @@ struct automator_t
     uint16_t ttl;
     uint16_t attr;
     uint8_t active;
+    uint8_t is_reverse;        // follow layerdata_t::backTile instead of nextTile
+    uint8_t is_reverse_origin; // boot-derived orientation; dictates how a
+                               // press/release flip travels (pads/followers)
 
     bool read(IFile &sfile);
     bool write(IFile &tfile) const;

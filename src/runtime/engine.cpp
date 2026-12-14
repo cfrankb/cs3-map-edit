@@ -110,13 +110,19 @@ Engine::bossDraw_t Engine::planBossDraw(const CBoss &boss, const int frameW, con
     };
 
     bossDraw_t plan;
-    const hitbox_t &hitbox = boss.hitbox();
+    // anchor = declared hitbox, or the static walkbox in the walkbox-only
+    // case; x/y keep the sprite cell at one position across frames and
+    // mirror flips
+    const hitbox_t &hitbox = boss.data()->anchorBox();
     plan.mirrored = boss.isMirrored();
-    // the aims-3 mirrored aim draws the shared frame flipped with its
-    // anchor mirrored about the boss centre (boss-aims3-mirror plan §3/§4)
+    // the aims-3 mirrored aim draws the shared frame flipped about the
+    // anchor-box CENTRE (the anchor rect spans [boss, boss+width) in boss
+    // space; centred art sits there, plan §7 warn condition), so the flip
+    // never displaces the sprite (boss-aims3-mirror §3/§4)
+    const int bLeft = GRID_SIZE * (boss.x() - hitbox.x);
     plan.bRect = rect_t{
-        plan.mirrored ? GRID_SIZE * (boss.x() + hitbox.x) - frameW
-                      : GRID_SIZE * (boss.x() - hitbox.x),
+        plan.mirrored ? GRID_SIZE * (2 * boss.x() + hitbox.width) - bLeft - frameW
+                      : bLeft,
         GRID_SIZE * (boss.y() - hitbox.y),
         frameW,
         frameH};
@@ -130,6 +136,48 @@ Engine::bossDraw_t Engine::planBossDraw(const CBoss &boss, const int frameW, con
         HP_BAR_HEIGHT};
     plan.visible = betweenRect(plan.bRect, plan.sRect);
     plan.hpVisible = boss.data()->show_details && betweenRect(plan.hRect, plan.sRect);
+    // draw_walkbox debug overlay (bosses.ini): the CBoss::canMove probe box
+    // in the same 8px boss-grid space as bRect; mirrors canMove's mode
+    // switch, keep the two in sync. The anchor box spans [boss, boss+w);
+    // walkbox-only STATIC anchors the rect at m_x/m_y (no x/y shift).
+    const bossData_t &bd = *boss.data();
+    int wx = boss.x();
+    int wy = boss.y();
+    int ww = hitbox.width;
+    int wh = hitbox.height;
+    switch (bd.walkboxMode)
+    {
+    case BossData::WALKBOX_STATIC:
+        ww = bd.walkbox.width;
+        wh = bd.walkbox.height;
+        if (bd.hitbox.width || bd.hitbox.height)
+        {
+            wx += bd.walkbox.x;
+            wy += bd.walkbox.y;
+        }
+        break;
+    case BossData::WALKBOX_COMBINED:
+    case BossData::WALKBOX_CUSTOM:
+    {
+        const BossData::walkQuad_t *q = boss.walkQuadFor(boss.getAim());
+        if (q != nullptr)
+        {
+            int left = q->left;
+            int right = q->right;
+            if (plan.mirrored)
+                std::swap(left, right);
+            wx -= left;
+            wy -= q->top;
+            ww += left + right;
+            wh += q->top + q->bottom;
+        }
+        break;
+    }
+    default: // WALKBOX_NORMAL: the anchor box is the probe
+        break;
+    }
+    plan.wbRect = rect_t{GRID_SIZE * wx, GRID_SIZE * wy, GRID_SIZE * ww, GRID_SIZE * wh};
+    plan.wbVisible = bd.showWalkbox && betweenRect(plan.wbRect, plan.sRect);
     return plan;
 }
 

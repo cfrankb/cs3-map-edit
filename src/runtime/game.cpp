@@ -51,6 +51,7 @@
 #include "layerdata.h"
 #include "animator.h"
 #include "shared/ISerial.h"
+#include "valstore.h"
 
 namespace GamePrivate
 {
@@ -67,7 +68,9 @@ namespace GamePrivate
     // FX_SFX_* block; saved fx_t.effectID values shift, old saves rejected
     // 0x02010004: FX_VINE_LASH sheet entry shifts the FX_SFX_* ids by one more
     // 0x02010005: FX_KEY_GLOW sheet entry shifts the FX_SFX_* ids by one more
-    constexpr uint32_t ENGINE_VERSION = 0x02010005;
+    // 0x02010006: combat-cues Track V FX_TARGET_MARK sheet entry shifts the
+    // FX_SFX_* ids by one more (marker row is renderer-only, never spawned)
+    constexpr uint32_t ENGINE_VERSION = 0x02010008;
     constexpr const char GAME_SIGNATURE[]{'C', 'S', '3', 'b'};
     // Minimum on-disk bytes of one saved monster/boss record: the fixed
     // serialized fields plus at least one path-tag byte (CActor common
@@ -82,30 +85,9 @@ namespace GamePrivate
 
     enum
     {
-        MAX_HEALTH = 200,
-        DEFAULT_HEALTH = 64,
-        DEFAULT_LIVES = 5,
-        LEVEL_BONUS = 500,
-        SCORE_LIFE = 5000,
-        MAX_LIVES = 99,
-        GODMODE_TIMER = 100,
-        EXTRASPEED_TIMER = 200,
-        CLOSURE_TIMER = 7,
-        RAGE_TIMER = 150,
-        FREEZE_TIMER = 80,
-        TRAP_DAMAGE = -16,
-        POISON_DRAIN = 2,
-        POISON_INTERVAL = 6,
-        POISON_DEFAULT = 32,
-        POISON_TRAP_DAMAGE = 16,
-        DEFAULT_PLAYER_SPEED = 3,
-        FAST_PLAYER_SPEED = 2,
-        MAX_SHIELDS = 2,
-        MAX_FACTOR = 4,
-        BARREL_TTL = 20,
+        // player/economy values moved to the valstore central authority
+        // (docs/plans/round_up_scattered_settings.md)
         AUTOKILL = -1024,
-        TIME_FREEZE_DELAY = 120,
-        TIME_STOP_REVERB = 40, // F3: reverb re-ring cadence in freeze ticks
     };
 }
 
@@ -123,8 +105,8 @@ CGame::CGame()
     m_score = 0;
     m_gameStats = std::make_unique<CGameStats>();
     m_gameStats->set(S_SKILL, SKILL_EASY);
-    m_defaultLives = DEFAULT_LIVES;
-    m_nextLife = SCORE_LIFE;
+    m_defaultLives = getValStore(ID_DEFAULT_LIVES);
+    m_nextLife = getValStore(ID_SCORE_LIFE);
     m_lives = defaultLives();
     m_animator = std::make_unique<CAnimator>();
 }
@@ -177,7 +159,7 @@ bool CGame::fuseBarrel(const Pos &pos)
         CActor &barrel = m_monsters[i];
         if (barrel.getTTL() == CActor::NoTTL)
         {
-            barrel.setTTL(BARREL_TTL);
+            barrel.setTTL(getValStore(ID_BARREL_TTL));
             if (pos.y > 0)
                 spawnFx(FX_SFX_FLAME, pos.x, pos.y - 1);
         }
@@ -208,9 +190,12 @@ bool CGame::move(const JoyAim aim)
         }
         else if (!m_gameStats->get(S_BOAT) && scanPos(dest, aim).isWater)
         {
-            // C3: light water tick per step; swamp damage lands per step
-            // in consume(), so one tick per damage event
-            playSound(SOUND_WATER_TICK);
+            // C3: wet step per tile-to-tile motion — two uncanny rubberduck
+            // textures alternating on destination-cell parity ((x+y)&1):
+            // pseudo-random per step, deterministic (no RNG; the recorder
+            // replays identical positions). Swamp damage lands per step in
+            // consume(), so one sound per damage event.
+            playSound(((dest.x + dest.y) & 1) ? SOUND_WEIRD_04 : SOUND_WEIRD_05);
             // splash burst on the first entry step, rising bubbles while wading
             if (scanPos(m_player.pos(), JoyAim::AIM_NONE).isWater)
                 spawnFx(FX_WATER_BUBBLES, dest.x, dest.y);
@@ -263,7 +248,7 @@ bool CGame::move(const JoyAim aim)
         if (!m_gameStats->get(S_TIME_FREEZE_TIMER))
         {
             const uint8_t attr = m_map.getAttr(pos.x, pos.y);
-            const uint16_t lenght = (1 + (attr & 0xf)) * TIME_FREEZE_DELAY;
+            const uint16_t lenght = (1 + (attr & 0xf)) * getValStore(ID_TIME_FREEZE_DELAY);
             m_gameStats->set(S_TIME_FREEZE_TIMER, lenght);
             // F3: the toll was only a log line; grey-out rides the freeze
             // tint in EngineHW::player2Frame
@@ -365,7 +350,7 @@ void CGame::consume()
 
     if (pu == TILES_SHIELD)
     {
-        if (m_gameStats->get(S_SHIELD) < MAX_SHIELDS)
+        if (m_gameStats->get(S_SHIELD) < static_cast<int>(getValStore(ID_MAX_SHIELDS)))
             m_gameStats->inc(S_SHIELD);
         m_events.emplace_back(EVENT_SHIELD);
     }
@@ -390,7 +375,7 @@ void CGame::consume()
     {
         if (!m_gameStats->get(S_GOD_MODE_TIMER))
             playSound(SOUND_POWERUP3);
-        m_gameStats->set(S_GOD_MODE_TIMER, GODMODE_TIMER);
+        m_gameStats->set(S_GOD_MODE_TIMER, getValStore(ID_GOD_MODE_TIMER));
         m_events.emplace_back(EVENT_GOD_MODE);
     }
     else if (def.flags & FLAG_EXTRA_SPEED || m_gameStats->get(S_SUGAR) == MAX_SUGAR_RUSH_LEVEL)
@@ -398,7 +383,8 @@ void CGame::consume()
         if (!m_gameStats->get(S_EXTRA_SPEED_TIMER))
             playSound(SOUND_POWERUP2);
         const int sugarLevel = std::min(m_gameStats->inc(S_SUGAR_LEVEL), (int)MAX_SUGAR_RUSH_LEVEL);
-        m_gameStats->set(S_EXTRA_SPEED_TIMER, (int)EXTRASPEED_TIMER * 1.5 * sugarLevel);
+        m_gameStats->set(S_EXTRA_SPEED_TIMER,
+                         static_cast<int>(getValStore(ID_SUGAR_RUSH_BASE_DELAY)) * 1.5 * sugarLevel);
         m_events.emplace_back(EVENT_SUGAR_RUSH);
         m_gameStats->set(S_SUGAR, 0);
     }
@@ -406,13 +392,13 @@ void CGame::consume()
     {
         if (!m_gameStats->get(S_RAGE_TIMER))
             playSound(SOUND_POWERUP3);
-        m_gameStats->set(S_RAGE_TIMER, RAGE_TIMER);
+        m_gameStats->set(S_RAGE_TIMER, getValStore(ID_RAGE_TIMER));
         m_events.emplace_back(EVENT_RAGE);
     }
 
     // poison flags are not exclusive with the powerup chain above
     if (def.flags & FLAG_POISON)
-        addPoison(POISON_DEFAULT);
+        addPoison(getValStore(ID_POISON_DEFAULT));
     if (def.flags & FLAG_ANTIPOISON)
     {
         m_gameStats->set(S_POISON, 0);
@@ -426,22 +412,30 @@ void CGame::consume()
     manageTrigger(x, y, attr); // clears the cell attr
 }
 
+// The freeze trap mechanic: the player is locked out of the input/phase clocks
+// and greyed out for ID_FREEZE_TIMER ticks. Shared by the ATTR_FREEZE_TRAP
+// trigger and the ICE_SPIKE boss skill (docs/plans/archive/new_boss_skill_ice_spike.md)
+void CGame::freezePlayer()
+{
+    m_gameStats->set(S_FREEZE_TIMER, getValStore(ID_FREEZE_TIMER));
+    m_events.emplace_back(EVENT_FREEZE);
+    playSound(SOUND_FREEZE_SHATTER);
+}
+
 void CGame::manageTrigger(const int x, const int y, const uint8_t attr)
 {
     m_map.setAttr(x, y, 0);
     if (attr == ATTR_FREEZE_TRAP)
     {
-        m_gameStats->set(S_FREEZE_TIMER, FREEZE_TIMER);
-        m_events.emplace_back(EVENT_FREEZE);
-        // C2: freeze-shatter + spikes (sound supplied 2026-12-06; fx stays
+        // C2: freeze-shatter (sound rides freezePlayer) + spikes (fx stays
         // the per-design ice-cube dialect)
-        playSound(SOUND_FREEZE_SHATTER);
+        freezePlayer();
         spawnFx(FX_ICE_SPIKES, x, y);
     }
     else if (attr == ATTR_TRAP)
     {
         m_events.emplace_back(EVENT_TRAP);
-        addHealth(TRAP_DAMAGE);
+        addHealth(static_cast<int16_t>(getValStore(ID_TRAP_DAMAGE)));
         // C2: trap snap + smoke (sound supplied 2026-12-06; smoke fx stays
         // per-design)
         playSound(SOUND_TRAP_SNAP);
@@ -451,7 +445,7 @@ void CGame::manageTrigger(const int x, const int y, const uint8_t attr)
     {
         // poison trap (docs/plans/archive/poison-damage-plan.md): one-shot
         // like its neighbours; addPoison queues EVENT_POISON itself
-        addPoison(POISON_TRAP_DAMAGE);
+        addPoison(getValStore(ID_POISON_TRAP_DAMAGE));
     }
     else if (RANGE(attr, PASSAGE_ATTR_MIN, PASSAGE_ATTR_MAX))
     {
@@ -609,10 +603,11 @@ bool CGame::loadLevel(const GameMode mode)
     m_player.setTileID(TILES_ANNIE2); // player identity detaches from the stamp (P0)
     m_diamonds = states.hasU(MAP_GOAL) ? states.getU(MAP_GOAL) : m_map.count(TILES_DIAMOND);
     resetKeys();
-    m_health = DEFAULT_HEALTH;
+    m_health = getValStore(ID_DEFAULT_HEALTH);
     spawnMonsters();
     m_fx.clear();
-    m_pendingFx.clear(); // transient: dropped on level reset, like m_fx
+    m_pendingFx.clear();    // transient: dropped on level reset, like m_fx
+    m_bossLungeDue.clear(); // ditto: pending told lunges die with the level
     resetStats();
     m_report = currentMapReport();
 
@@ -625,7 +620,7 @@ bool CGame::loadLevel(const GameMode mode)
  */
 void CGame::nextLevel()
 {
-    addPoints(LEVEL_BONUS + m_health);
+    addPoints(getValStore(ID_LEVEL_BONUS) + m_health);
     addPoints(m_map.states().getU(TIMEOUT) * 2);
     if (m_level != static_cast<int>(m_mapArch->size()) - 1)
     {
@@ -699,7 +694,8 @@ void CGame::decTimers()
     // F3: while time is stopped, a bell reverb rings on a fixed cadence
     // keyed to the freeze timer (deterministic: timer-derived, no RNG)
     const int timeFrozen = m_gameStats->get(S_TIME_FREEZE_TIMER);
-    if (timeFrozen && timeFrozen % TIME_STOP_REVERB == 0)
+    const int reverbCadence = static_cast<int16_t>(getValStore(ID_TIME_STOP_REVERB));
+    if (timeFrozen && reverbCadence > 0 && timeFrozen % reverbCadence == 0)
         playSound(SOUND_TIME_STOP);
 
     // poison drain (docs/plans/poison-damage-plan.md D1): the pool is
@@ -707,11 +703,11 @@ void CGame::decTimers()
     int &poison = m_gameStats->get(S_POISON);
     if (poison > 0 && !m_gameStats->dec(S_POISON_NEXT))
     {
-        const int drain = std::min<int>(POISON_DRAIN, poison);
+        const int drain = std::min<int>(static_cast<int16_t>(getValStore(ID_POISON_DRAIN)), poison);
         poison -= drain;
-        addHealth(-drain, /*silent=*/true);
+        addHealth(-drain, /*silent=*/true, /*hitRing=*/false, /*ignoreShield=*/true);
         if (poison)
-            m_gameStats->set(S_POISON_NEXT, POISON_INTERVAL);
+            m_gameStats->set(S_POISON_NEXT, getValStore(ID_POISON_INTERVAL));
     }
 }
 
@@ -877,6 +873,23 @@ bool CGame::spawnMonsters()
         }
         else if (RANGE(attr, ATTR_AUTO_MIN, ATTR_AUTO_MAX))
         {
+            // maintainer ruling 2026-12-12: a pressure pad cell keeps its
+            // attr unstripped — the ATTR_AUTO value is the link key pairing
+            // the pad with its flip-flop group; the pad scan below captures
+            // the pad automator itself.
+            bool padCell = false;
+            for (size_t layerID = 0; layerID < m_map.layers().size(); ++layerID)
+            {
+                const CLayer *layer = m_map.getLayer(layerID);
+                const uint16_t t = layer ? layer->at(pos.x, pos.y) : 0;
+                if (t && (g_layerdata[t].flags & TILE_FLAG_PRESSURE_PAD))
+                {
+                    padCell = true;
+                    break;
+                }
+            }
+            if (padCell)
+                continue;
             // skip main layer
             for (size_t layerID = 1; layerID < m_map.layers().size(); ++layerID)
             {
@@ -887,7 +900,7 @@ bool CGame::spawnMonsters()
                 if (!tileID)
                     continue;
                 const layerdata_t &ld = g_layerdata[tileID];
-                if (ld.manual)
+                if (ld.flags & TILE_FLAG_MANUAL)
                 {
                     // find a tile that can be autmated
                     m_automators.push_back(
@@ -897,7 +910,14 @@ bool CGame::spawnMonsters()
                                     .layerID = (uint16_t)layerID,
                                     .ttl = ld.animeSpeed,
                                     .attr = attr,
-                                    .active = false});
+                                    // flip-flop followers are born active:
+                                    // they mirror their pad forever; plain
+                                    // one-shots still wait for the touch
+                                    .active = static_cast<uint8_t>((ld.flags & TILE_FLAG_FLIP_FLOP) ? 1 : 0),
+                                    .is_reverse = (uint8_t)(ld.nextTile == 0 &&
+                                                            ld.backTile != 0),
+                                    .is_reverse_origin = (uint8_t)(ld.nextTile == 0 &&
+                                                                   ld.backTile != 0)});
                     removed.emplace_back(pos);
                     break;
                 }
@@ -908,6 +928,87 @@ bool CGame::spawnMonsters()
     for (const auto &pos : removed)
     {
         m_map.setAttr(pos.x, pos.y, 0);
+    }
+
+    // pressure pads: born-active automators whose step direction is
+    // elected per advance from cell occupancy (CGame::spriteAt); no attr
+    // trigger, so attr = 0 never matches the touch-activation band.
+    // Unlike the attr gather this DOES scan the main layer (0): floor
+    // buttons ride layer0 (maintainer asset ruling 2026-12-12).
+    size_t pads = 0;
+    for (size_t layerID = 0; layerID < m_map.layers().size(); ++layerID)
+    {
+        const CLayer *layer = m_map.getLayer(layerID);
+        if (!layer)
+            continue;
+        for (int y = 0; y < m_map.height(); ++y)
+        {
+            for (int x = 0; x < m_map.width(); ++x)
+            {
+                const uint16_t tileID = layer->at(x, y);
+                if (!tileID)
+                    continue;
+                const layerdata_t &ld = g_layerdata[tileID];
+                if ((ld.flags & (TILE_FLAG_MANUAL | TILE_FLAG_PRESSURE_PAD)) !=
+                    (TILE_FLAG_MANUAL | TILE_FLAG_PRESSURE_PAD))
+                    continue;
+                // the attr gather never captures or strips a pad cell, so
+                // an ATTR_AUTO value here survives to boot and is stored on
+                // the automator as the link key for its flip-flop group
+                const uint8_t cellAttr = m_map.getAttr(static_cast<uint8_t>(x),
+                                                       static_cast<uint8_t>(y));
+                m_automators.push_back(automator_t{.tileID = tileID,
+                                                   .x = static_cast<int16_t>(x),
+                                                   .y = static_cast<int16_t>(y),
+                                                   .layerID = static_cast<uint16_t>(layerID),
+                                                   .ttl = ld.animeSpeed,
+                                                   .attr = static_cast<uint16_t>(
+                                                       RANGE(cellAttr, ATTR_AUTO_MIN,
+                                                             ATTR_AUTO_MAX)
+                                                           ? cellAttr
+                                                           : 0),
+                                                   .active = 1,
+                                                   .is_reverse = 0,
+                                                   .is_reverse_origin =
+                                                       (uint8_t)(ld.nextTile == 0 &&
+                                                                 ld.backTile != 0)});
+                ++pads;
+                // every chain tile must carry the flag or the pad degrades
+                // to one-way stepping; hop-capped so cyclic assets can't hang
+                for (int dir = 0; dir < 2; ++dir)
+                {
+                    uint16_t t = dir ? ld.backTile : ld.nextTile;
+                    for (int hops = 0; t && hops < TOTAL_TILE_COUNT;
+                         ++hops, t = dir ? g_layerdata[t].backTile : g_layerdata[t].nextTile)
+                    {
+                        if (!(g_layerdata[t].flags & TILE_FLAG_PRESSURE_PAD))
+                        {
+                            LOGW("pressure pad 0x%x: chain tile 0x%x missing flag",
+                                 tileID, t);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (!m_quiet)
+        LOGI("%zu pressure pads found.", pads);
+
+    // flip-flop followers are useless without a pad on the same attr slot
+    for (const auto &a : m_automators)
+    {
+        if (!(g_layerdata[a.tileID].flags & TILE_FLAG_FLIP_FLOP))
+            continue;
+        const bool linked = std::any_of(m_automators.begin(), m_automators.end(),
+                                        [&a](const automator_t &o) {
+                                            return o.attr && o.attr == a.attr &&
+                                                   (g_layerdata[o.tileID].flags &
+                                                    TILE_FLAG_PRESSURE_PAD);
+                                        });
+        if (!linked)
+            LOGW("flip-flop 0x%x at (%d,%d): no pad on attr 0x%.2x", a.tileID,
+                 a.x, a.y, a.attr);
     }
 
     // create a map of all monsters
@@ -948,6 +1049,14 @@ const std::vector<int> *CGame::findMonstersAt(const int x, const int y) const
         return nullptr;
     auto it = m_monsterGrid.find(CMap::toKey(x, y));
     return it != m_monsterGrid.end() ? &it->second : nullptr;
+}
+
+bool CGame::spriteAt(const int x, const int y) const
+{
+    if (m_player.pos() == Pos{static_cast<int16_t>(x), static_cast<int16_t>(y)})
+        return true;
+    const auto *bucket = findMonstersAt(x, y);
+    return bucket && !bucket->empty();
 }
 
 void CGame::removeFromGrid(const int x, const int y, const int monsterIndex)
@@ -1145,11 +1254,13 @@ int CGame::clearAttr(const uint8_t attr)
  *
  * @param hp negative value will be deducted. total hp will be constrained.
  * @param silent skip the hurt sound (poison drains, see decTimers)
+ * @param ignoreShield skip the S_SHIELD mitigation (poison drains, spec P8)
+ * @return true if the damage landed (past the closure/god-mode/i-frame gate)
  */
-void CGame::addHealth(const int hp, const bool silent, const bool hitRing)
+bool CGame::addHealth(const int hp, const bool silent, const bool hitRing, const bool ignoreShield)
 {
     if (isClosure())
-        return;
+        return false;
     const int hurtStage = m_gameStats->get(S_PLAYER_HURT); // provides invincibility frames
     const auto skill = m_gameStats->get(S_SKILL);
     if (hp > 0)
@@ -1161,10 +1272,15 @@ void CGame::addHealth(const int hp, const bool silent, const bool hitRing)
              !m_gameStats->get(S_GOD_MODE_TIMER) &&
              hurtStage == HurtNone)
     {
-        const int shields = std::min(m_gameStats->get(S_SHIELD), (int)MAX_SHIELDS);
+        // shields mitigate normal hits only; poison bypasses them (spec P8)
+        const int shields = ignoreShield ? 0
+                                         : std::min(m_gameStats->get(S_SHIELD),
+                                                    static_cast<int>(getValStore(ID_MAX_SHIELDS)));
         // integer math: a float factor truncated with (int) cast the factor
         // itself to 0 for 1 or 2 shields, which made shields total immunity
-        const int hpToken = hp * (MAX_FACTOR - shields) * (1 + skill) / MAX_FACTOR;
+        const int maxFactor = std::max(static_cast<int>(getValStore(ID_MAX_FACTOR)),
+                                       static_cast<int>(getValStore(ID_MAX_SHIELDS)) + 1);
+        const int hpToken = hp * (maxFactor - shields) * (1 + skill) / maxFactor;
         m_health = std::max(m_health + hpToken, 0);
         if (!silent)
         {
@@ -1176,8 +1292,11 @@ void CGame::addHealth(const int hp, const bool silent, const bool hitRing)
             if (hitRing)
                 spawnFx(FX_IMPACT_RING, m_player.x(), m_player.y());
         }
+        checkClosure();
+        return true;
     }
     checkClosure();
+    return false;
 }
 
 /**
@@ -1194,7 +1313,7 @@ void CGame::addPoison(const int amount)
         return;
     m_gameStats->get(S_POISON) += amount;
     if (!m_gameStats->get(S_POISON_NEXT))
-        m_gameStats->set(S_POISON_NEXT, POISON_INTERVAL);
+        m_gameStats->set(S_POISON_NEXT, getValStore(ID_POISON_INTERVAL));
     m_events.emplace_back(EVENT_POISON);
 }
 
@@ -1262,7 +1381,7 @@ void CGame::checkClosure()
         else
             playSound(SOUND_DEATH);
         m_gameStats->set(S_CLOSURE, 1);
-        m_gameStats->set(S_CLOSURE_TIMER, CLOSURE_TIMER);
+        m_gameStats->set(S_CLOSURE_TIMER, getValStore(ID_CLOSURE_TIMER));
     }
 }
 
@@ -1381,7 +1500,7 @@ void CGame::addPoints(const int points)
  */
 void CGame::addLife()
 {
-    m_lives = std::min(m_lives + 1, static_cast<int>(MAX_LIVES));
+    m_lives = std::min(m_lives + 1, static_cast<int>(getValStore(ID_MAX_LIVES)));
     playSound(SOUND_POWERUP);
 }
 
@@ -1404,7 +1523,8 @@ bool CGame::isGodMode() const
 
 int CGame::playerSpeed() const
 {
-    return m_gameStats->get(S_EXTRA_SPEED_TIMER) ? FAST_PLAYER_SPEED : DEFAULT_PLAYER_SPEED;
+    return m_gameStats->get(S_EXTRA_SPEED_TIMER) ? static_cast<int>(getValStore(ID_FAST_PLAYER_SPEED))
+                                                 : static_cast<int>(getValStore(ID_DEFAULT_PLAYER_SPEED));
 }
 
 /**
@@ -1486,8 +1606,7 @@ bool CGame::validateSignature(const char *signature, const uint32_t version)
  */
 bool CGame::read(IFile &sfile)
 {
-    auto readfile = [&sfile](auto ptr, auto size)
-    {
+    auto readfile = [&sfile](auto ptr, auto size) {
         return sfile.read(ptr, size) == 1;
     };
 
@@ -1651,8 +1770,7 @@ bool CGame::read(IFile &sfile)
 
 bool CGame::write(IFile &tfile)
 {
-    auto writefile = [&tfile](auto ptr, auto size)
-    {
+    auto writefile = [&tfile](auto ptr, auto size) {
         return tfile.write(ptr, size) == 1;
     };
 
@@ -1838,7 +1956,7 @@ void CGame::setSkill(const uint8_t v)
 int CGame::calcScoreLife() const
 {
     const auto skill = m_gameStats->get(S_SKILL);
-    return SCORE_LIFE * (1 + skill);
+    return getValStore(ID_SCORE_LIFE) * (1 + skill);
 }
 
 /**
@@ -2025,14 +2143,30 @@ int CGame::spawnFx(const int effectID, const int tileX, const int tileY)
  *
  * @return instance index, or -1 for an unknown effectID
  */
-void CGame::scheduleFx(const int effectID, const int tileX, const int tileY, const int ticks)
+void CGame::scheduleFx(const int effectID, const int tileX, const int tileY, const int ticks,
+                       const uint8_t telegraphColor, const int glowCaster)
 {
     if (!fxDataAt(effectID) || ticks <= 0)
         return;
     m_pendingFx.push_back(pendingFx_t{static_cast<int16_t>(effectID),
                                       static_cast<int16_t>(tileX),
                                       static_cast<int16_t>(tileY),
-                                      static_cast<int16_t>(ticks)});
+                                      static_cast<int16_t>(ticks),
+                                      telegraphColor,
+                                      static_cast<int16_t>(glowCaster)});
+}
+
+void CGame::scheduleTell(const int tileX, const int tileY, const int ticks,
+                         const uint8_t telegraphColor, const int glowCaster)
+{
+    if (ticks <= 0 || (tileX < 0 && glowCaster < 0))
+        return; // nothing to tell: no tile and no caster
+    m_pendingFx.push_back(pendingFx_t{-1,
+                                      static_cast<int16_t>(tileX),
+                                      static_cast<int16_t>(tileY),
+                                      static_cast<int16_t>(ticks),
+                                      telegraphColor,
+                                      static_cast<int16_t>(glowCaster)});
 }
 
 int CGame::spawnFxPx(const int effectID, const int px, const int py)
@@ -2063,7 +2197,8 @@ void CGame::tickFx()
             ++i;
         else
         {
-            spawnFx(m_pendingFx[i].effectId, m_pendingFx[i].tileX, m_pendingFx[i].tileY);
+            if (m_pendingFx[i].effectId >= 0)
+                spawnFx(m_pendingFx[i].effectId, m_pendingFx[i].tileX, m_pendingFx[i].tileY);
             m_pendingFx.erase(m_pendingFx.begin() + static_cast<ptrdiff_t>(i));
         }
     }
@@ -2105,7 +2240,14 @@ void CGame::tickFx()
                     if (bx1 < px2 && bx1 + box.width > px1 &&
                         by1 < py2 && by1 + box.height > py1)
                     {
-                        addHealth(-skill->damage);
+                        if (skill->damage)
+                            addHealth(-skill->damage);
+                        // landing hit only: the ICE_SPIKE strike runs the freeze
+                        // trap mechanic and nothing else (dodged strikes never
+                        // freeze). isFrozen() is the repeat throttle: the boxes
+                        // overlap for the rest of the run
+                        if (skill->freeze_on_hit && !isFrozen())
+                            freezePlayer();
                         break;
                     }
                 }
@@ -2131,61 +2273,91 @@ void CGame::tickFx()
 }
 
 /**
- * @brief B2 secret-proximity shimmer (feedback-cues-skip-notes.md §4)
+ * @brief B2 secret/passage hint cadence (docs/plans/secret-hint-cadence-plan.md)
  *
- * When the player stands within SECRET_SHIMMER_RANGE of any cell of a
- * secret attr group, every still-unopened cell of that group breathes a
- * dim FX_KEY_GLOW in lockstep: the shared attr value IS the
- * trigger-to-passage link, so one synchronized pulse across the cells
- * draws the relation without naming it. Opened groups clearAttr() and go
- * quiet. Refresh pass runs on the mote's own ttl cycle and skips cells
- * that already hold a live instance, so motes persist (no stacking) and
- * stay in phase; no RNG, replay/save safe.
+ * Maintainer ruling 2026-12-09: the hint pulses when a secret attr group
+ * (0x40-4f) scrolls into view, lasts at most 1 s (the FX_KEY_GLOW mote's
+ * own ttl) and does not repeat for a random 5-25 s. The hint ends when the
+ * attr is removed. Every unopened cell sharing the attr value pulses
+ * in-phase: the shared attr value IS the trigger-to-passage link. The
+ * cooldown table (m_secretHints) is runtime-only like m_pendingFx -- not
+ * saved, no ENGINE_VERSION impact; silence lengths come from the
+ * replay-safe gameplay rng.
  *
- * @param ticks the caller-owned gameplay tick clock
+ * @param ticks caller-owned gameplay tick clock (unused: cooldowns
+ * decrement once per call)
+ * @param viewTiles current view tile rect (left/top inclusive,
+ * right/bottom exclusive)
  */
-void CGame::manageSecretShimmer(const uint32_t ticks)
+void CGame::manageSecretShimmer(const uint32_t /*ticks*/, const fxView_t &viewTiles)
 {
     const fxData_t *glow = fxDataAt(FX_KEY_GLOW);
-    if (!glow || glow->ttl == 0 || (ticks % glow->ttl) != 0)
+    if (!glow || glow->ttl == 0)
         return;
-    constexpr int SHIMMER_RANGE = 4; // Chebyshev tiles
+    // silence window from the valstore (5 s .. 25 s at 24 Hz; range() exclusive)
+    const int silenceMin = std::max(1, static_cast<int>(getValStore(ID_HINT_SILENCE_MIN)));
+    const int silenceMax = std::max(silenceMin + 1, static_cast<int>(getValStore(ID_HINT_SILENCE_MAX)));
     const attrMap_t &attrs = m_map.attrs();
-    const Pos p = m_player.pos();
-    // pass 1: which secret attr values are near the player at all
-    std::vector<uint8_t> near;
+
+    // maintenance: decrement cooldowns; an entry whose attr has no cells
+    // left in attrs (opened secrets clearAttr()) dies with it
+    for (size_t i = m_secretHints.size(); i-- > 0;)
+    {
+        const uint8_t attr = m_secretHints[i].first;
+        const bool cooled = --m_secretHints[i].second > 0;
+        const bool alive = std::any_of(attrs.begin(), attrs.end(),
+                                       [attr](const attrMap_t::value_type &e) { return e.second == attr; });
+        if (!cooled || !alive)
+            m_secretHints.erase(m_secretHints.begin() + static_cast<ptrdiff_t>(i));
+    }
+    // a hint dies with its attr even mid-pulse: erase tile-placed KEY_GLOW
+    // motes whose cell no longer holds a secret attr. Motes on door cells
+    // are the A2 denial cue (cadence ruling out of scope), left to ttl.
+    for (size_t i = m_fx.size(); i-- > 0;)
+    {
+        const fx_t &fx = m_fx[i];
+        if (fx.effectID != FX_KEY_GLOW || fx.ox < 0 ||
+            RANGE(m_map.getAttr(static_cast<uint8_t>(fx.ox),
+                                static_cast<uint8_t>(fx.oy)),
+                  SECRET_ATTR_MIN, SECRET_ATTR_MAX))
+            continue;
+        if (getTileDef(m_map.at(fx.ox, fx.oy)).type == TYPE_DOOR)
+            continue;
+        m_fx.erase(m_fx.begin() + static_cast<ptrdiff_t>(i));
+    }
+
+    // trigger: a group pulses when a cell lands in the view tile rect and
+    // no cooldown entry gates it; cooldown (>=120) outlives the cue (ttl
+    // 24), so no per-cell "live" keep-alive refresh is needed
+    std::vector<uint8_t> pulse;
     for (const auto &entry : attrs)
     {
         const uint8_t attr = entry.second;
         if (!RANGE(attr, SECRET_ATTR_MIN, SECRET_ATTR_MAX))
             continue;
-        const Pos c = CMap::toPos(entry.first);
-        const int dx = std::abs(static_cast<int>(c.x) - static_cast<int>(p.x));
-        const int dy = std::abs(static_cast<int>(c.y) - static_cast<int>(p.y));
-        if (dx <= SHIMMER_RANGE && dy <= SHIMMER_RANGE &&
-            std::find(near.begin(), near.end(), attr) == near.end())
-            near.push_back(attr);
-    }
-    if (near.empty())
-        return;
-    // pass 2: pulse every cell sharing one of those attr values, whole
-    // group spawned in this same pass so the motes are in phase
-    for (const auto &entry : attrs)
-    {
-        if (std::find(near.begin(), near.end(), entry.second) == near.end())
+        if (std::find_if(m_secretHints.begin(), m_secretHints.end(),
+                         [attr](const std::pair<uint8_t, int16_t> &c) { return c.first == attr; }) != m_secretHints.end())
+            continue;
+        if (std::find(pulse.begin(), pulse.end(), attr) != pulse.end())
             continue;
         const Pos c = CMap::toPos(entry.first);
-        bool live = false;
-        for (const auto &fx : m_fx)
+        if (c.x >= viewTiles.left && c.x < viewTiles.right &&
+            c.y >= viewTiles.top && c.y < viewTiles.bottom)
+            pulse.push_back(attr);
+    }
+    for (const uint8_t attr : pulse)
+    {
+        // whole group spawned in this same pass so the motes are in phase
+        for (const auto &entry : attrs)
         {
-            if (fx.effectID == FX_KEY_GLOW && fx.ox == c.x && fx.oy == c.y)
-            {
-                live = true;
-                break;
-            }
-        }
-        if (!live)
+            if (entry.second != attr)
+                continue;
+            const Pos c = CMap::toPos(entry.first);
             spawnFx(FX_KEY_GLOW, c.x, c.y);
+        }
+        m_secretHints.emplace_back(
+            attr, static_cast<int16_t>(
+                      getRandom().range(silenceMin, silenceMax)));
     }
 }
 
@@ -2213,24 +2385,28 @@ void CGame::getFxToDraw(const fxView_t &view, const bool front,
                          view.right + def->w / 2, view.bottom + def->h / 2))
             continue;
         const uint16_t frameID = fxFrameIndex(fx, *def, layer, phase);
-        out.emplace_back(fxDraw_t{fx.x, fx.y, frameID, fx.ox, fx.oy, false,
-                                   static_cast<uint8_t>(def->sheet)});
+        out.emplace_back(fxDraw_t{fx.x, fx.y, frameID, fx.ox, fx.oy, TELEGRAPH_NONE,
+                                  static_cast<uint8_t>(def->sheet)});
     }
 
-    // telegraph hints: pending strikes warn their target tile (red rect
-    // placeholder until marker art lands); front pass only, hint-only
-    // entries (the renderers skip the frame blit when telegraph is set)
+    // telegraph hints: pending strikes warn their target tile (severity-colored
+    // rect placeholder until Track V marker art lands); front pass only,
+    // hint-only entries (the renderers skip the frame blit when a color is set).
+    // Addendum 2026-12-13: only RED earns the tile marker (meteor / lightning);
+    // YELLOW entries flash the caster instead (drawGlowBlit / addGlowBlit).
     if (front)
     {
         for (const pendingFx_t &p : m_pendingFx)
         {
+            if (p.tileX < 0 || p.glowColor != TELEGRAPH_RED)
+                continue; // caster-glow-only entry (bullet/special1 yellow)
             const int x = p.tileX * FX_TILE_SIZE + FX_TILE_SIZE / 2;
             const int y = p.tileY * FX_TILE_SIZE + FX_TILE_SIZE / 2;
             if (x < view.left || x > view.right || y < view.top || y > view.bottom)
                 continue;
             out.emplace_back(
                 fxDraw_t{static_cast<int16_t>(x), static_cast<int16_t>(y), 0,
-                         p.tileX, p.tileY, true});
+                         p.tileX, p.tileY, p.glowColor});
         }
     }
 
@@ -2253,7 +2429,7 @@ void CGame::getFxToDraw(const fxView_t &view, const bool front,
                 const uint16_t frame =
                     layer.base + static_cast<uint16_t>(m_fxTick / def->speed) % layer.count;
                 out.emplace_back(fxDraw_t{static_cast<int16_t>(x), static_cast<int16_t>(y), frame,
-                                          -1, -1, false});
+                                          -1, -1, TELEGRAPH_NONE});
             }
         }
     }
@@ -2347,7 +2523,7 @@ void CGame::destroy()
 int CGame::maxHealth() const
 {
     const auto skill = m_gameStats->get(S_SKILL);
-    return static_cast<int>(MAX_HEALTH) / (1 + 1 * skill);
+    return static_cast<int>(getValStore(ID_MAX_HEALTH)) / (1 + 1 * skill);
 }
 
 /**
@@ -2569,8 +2745,7 @@ void CGame::updateMonsterGrid(const CActor &actor, const int monsterIndex)
 
 scan_t CGame::scanPos(const Pos &pos, const uint8_t aim) const
 {
-    auto testGranular = [](const uint8_t &gr, const uint8_t &g1, const uint8_t &g2)
-    {
+    auto testGranular = [](const uint8_t &gr, const uint8_t &g1, const uint8_t &g2) {
         return (gr & g1) && (gr & g2);
     };
     scan_t result{false, false, false, false};
@@ -2620,8 +2795,7 @@ scan_t CGame::scanPos(const Pos &pos, const uint8_t aim) const
 
 bool CGame::isGranularSolidFromPos(const Pos &pos, const uint8_t aim) const
 {
-    auto testGranular = [](const uint8_t &gr, const uint8_t &g1, const uint8_t &g2)
-    {
+    auto testGranular = [](const uint8_t &gr, const uint8_t &g1, const uint8_t &g2) {
         bool result = (gr & g1) && (gr & g2);
         // LOGI("gr:%.2x g1: %.2x g2: %.2x => %d", gr, g1, g2, result);
         return result;

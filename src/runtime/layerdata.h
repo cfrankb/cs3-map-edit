@@ -23,17 +23,23 @@
 struct layerdata_t
 {
     uint16_t nextTile;
+    uint16_t backTile;
     uint8_t animeSpeed;
     uint8_t tileType;
     uint8_t weight;
     uint8_t granular;
-    bool manual;
+    uint8_t flags;
 };
 
 const uint8_t GranualarUL = 1; // TOP LEFT
 const uint8_t GranualarUR = 2; // TOP RIGHT
 const uint8_t GranualarDL = 4; // BOTTOM LEFT
 const uint8_t GranualarDR = 8; // BOTTOM RIGHT
+
+// per-tile flag bits (serialized as the json field "flags")
+const uint8_t TILE_FLAG_MANUAL = 0x1; // was the standalone "manual" field
+const uint8_t TILE_FLAG_PRESSURE_PAD = 0x2;
+const uint8_t TILE_FLAG_FLIP_FLOP = 0x4;
 
 enum LayerTileType
 {
@@ -55,6 +61,12 @@ enum
 extern layerdata_t g_layerdata[TOTAL_TILE_COUNT];
 
 bool loadTileLayer(const std::string &filename, layerdata_t *layers, int baseInx);
+
+// boot-time tripwire for generated tile assets: LOGW every dangling edge,
+// every mirror conflict inside manual chains, and every machine tile
+// (pad/flip-flop) reachable by nextTile without a backTile to retreat on.
+// Returns the number of issues found.
+size_t validateTileGraph(const layerdata_t *layers);
 
 inline const layerdata_t &getLayerTileDef(int i)
 {

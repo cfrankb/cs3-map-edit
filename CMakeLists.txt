@@ -84,6 +84,7 @@ add_library(mapruntime STATIC
     src/runtime/strhelper.cpp
     src/runtime/tilesdata.cpp
     src/runtime/tilesdebug.cpp
+    src/runtime/valstore.cpp
     src/runtime/shared/DotArray.cpp
     src/runtime/shared/FileMem.cpp
     src/runtime/shared/FileWrap.cpp

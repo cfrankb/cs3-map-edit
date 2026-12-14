@@ -21,6 +21,7 @@
 #include "runtime/color.h"
 #include "runtime/states.h"
 #include "runtime/statedata.h"
+#include "runtime/valstore.h"
 #include "dlgattr.h"
 #include "dlgstat.h"
 #include "layerdata.h"
@@ -491,6 +492,27 @@ void MapWidget::preloadAssets()
         resize(
             map()->width() * tileSize,
             map()->height() * tileSize);
+    }
+
+    // valstore central authority (docs/plans/round_up_scattered_settings.md):
+    // load the settings ledger before anything reads getValStore();
+    // missing file keeps the compiled defaults
+
+    LOGI("loading valstore.json");
+    QString valstorePath = ":/data/valstore.json";
+    if (file.open(valstorePath, "rb")) {
+        long size = file.getSize();
+        LOGI("size: %lu", size);
+        std::vector<char> valstore;
+        valstore.resize(size+1);
+        valstore[size] = '\0';
+        file.read(valstore.data(), size);
+        file.close();
+        if (!loadValStore(std::string(reinterpret_cast<char *>(valstore.data()), size))) {
+            LOGE("failed to read: %s", valstorePath.toStdString().c_str());
+        }
+    } else {
+        LOGW("valstore: %s not found; using compiled defaults", "valstore.json");
     }
 
     /*
