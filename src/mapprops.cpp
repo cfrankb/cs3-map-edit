@@ -41,6 +41,7 @@ MapPropertiesDialog::MapPropertiesDialog(CMap *map, QUndoStack* stack, QWidget *
 {
     setWindowTitle(tr("Map Properties"));
     setupUI();
+    populateLevels();
     loadFromMap();
     populateMessages();
 
@@ -174,9 +175,24 @@ void MapPropertiesDialog::setupUI()
     m_sStatus = new QLabel(this);
     messagesLayout->addWidget(m_sStatus);
 
+    // ===== Links Tab =====
+    QWidget *linksTab = new QWidget();
+    QFormLayout *linksLayout = new QFormLayout(linksTab);
+
+    m_cbNextLevel = new QComboBox(this);
+    m_cbNextLevel->setToolTip("Level to play next (NEXT_LEVEL_UUID)");
+    m_cbNextLevel->addItem(QString(), QString()); // blank = no link
+    linksLayout->addRow("Next Level:", m_cbNextLevel);
+
+    m_cbChuteLevel = new QComboBox(this);
+    m_cbChuteLevel->setToolTip("Level to drop to (CHUTE_LEVEL_UUID)");
+    m_cbChuteLevel->addItem(QString(), QString()); // blank = no link
+    linksLayout->addRow("Chute Level:", m_cbChuteLevel);
+
     // Add tabs to tab widget
     m_tabWidget->addTab(generalTab, "General");
     m_tabWidget->addTab(messagesTab, "Messages");
+    m_tabWidget->addTab(linksTab, "Links");
 
     mainLayout->addWidget(m_tabWidget);
 
@@ -231,6 +247,46 @@ void MapPropertiesDialog::loadFromMap()
 
     // Load string value
     m_authorLineEdit->setText(QString::fromUtf8(states.getS(StateValue::AUTHOR)));
+
+    // Links tab
+    selectLevel(m_cbNextLevel, states.getS(StateValue::NEXT_LEVEL_UUID));
+    selectLevel(m_cbChuteLevel, states.getS(StateValue::CHUTE_LEVEL_UUID));
+}
+
+void MapPropertiesDialog::populateLevels()
+{
+    CMapFile *mapFile = m_mainWindow ? m_mainWindow->mapFile() : nullptr;
+    if (!mapFile)
+        return;
+
+    for (QComboBox *combo : {m_cbNextLevel, m_cbChuteLevel})
+    {
+        const size_t count = mapFile->size();
+        for (size_t i = 0; i < count; ++i)
+        {
+            CMap *map = mapFile->at(static_cast<int>(i));
+            if (!map)
+                continue;
+            const std::string uuid = map->states().getS(StateValue::STATE_UUID);
+            if (uuid.empty())
+                continue; // level without UUID cannot be linked
+            combo->addItem(QString("%1- %2").arg(i + 1).arg(QString::fromUtf8(map->title())),
+                           QString::fromStdString(uuid));
+        }
+    }
+}
+
+void MapPropertiesDialog::selectLevel(QComboBox *combo, const char *uuid)
+{
+    const QString text = QString::fromUtf8(uuid);
+    int index = combo->findData(text);
+    if (index == -1 && !text.isEmpty())
+    {
+        // Keep dangling references visible so saving does not silently clear them
+        combo->addItem(QString("%1 (missing)").arg(text));
+        index = combo->count() - 1;
+    }
+    combo->setCurrentIndex(index); // blank item carries empty data, so never -1
 }
 
 void MapPropertiesDialog::applyChanges()
@@ -248,6 +304,8 @@ void MapPropertiesDialog::applyChanges()
     newStates.setS(StateValue::ALIAS, m_aliasLineEdit->text().trimmed().toStdString());
     newStates.setS(StateValue::STATE_UUID, m_uuidLineEdit->text().trimmed().toStdString());
     newStates.setS(StateValue::MUSIC, m_musicLineEdit->text().trimmed().toStdString());
+    newStates.setS(StateValue::NEXT_LEVEL_UUID, m_cbNextLevel->currentData().toString().toStdString());
+    newStates.setS(StateValue::CHUTE_LEVEL_UUID, m_cbChuteLevel->currentData().toString().toStdString());
 
     // Save current message being edited
     if (m_currentIndex != -1)

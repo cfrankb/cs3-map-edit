@@ -37,6 +37,8 @@ enum StateValue : uint16_t
     STATE_UUID, // 'UUID' would clash with the Windows rpcdce.h typedef
     NOTES,
     MUSIC,
+    NEXT_LEVEL_UUID,
+    CHUTE_LEVEL_UUID,
     AUTHOR = 0xc0,
     MSG0 = 0xf0,
     MSG1,

@@ -26,6 +26,7 @@ public:
     MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
     QUndoStack* activeStack() { return m_doc.undoGroup()->activeStack(); }
+    CMapFile *mapFile() { return &m_doc; }
 
 signals:
     void resizeMap(int, int);   // notify of a map resize

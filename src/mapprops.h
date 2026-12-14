@@ -40,7 +40,7 @@ public:
     ~MapPropertiesDialog();
 
     enum {
-        TAB_GENERAL, TAB_MESSAGES
+        TAB_GENERAL, TAB_MESSAGES, TAB_LINKS
     };
 
 signals:
@@ -58,6 +58,8 @@ private:
     void applyChanges();
     void populateMessages();
     void saveMessages();
+    void populateLevels();
+    static void selectLevel(QComboBox *combo, const char *uuid);
 
     enum
     {
@@ -81,6 +83,10 @@ private:
     QCheckBox *m_privateCheckBox;
     QLineEdit *m_authorLineEdit;
     QLineEdit *m_musicLineEdit;
+
+    // Links tab UI Components
+    QComboBox *m_cbNextLevel;
+    QComboBox *m_cbChuteLevel;
 
     // Messages tab UI Components
     QComboBox *m_cbMessage;
