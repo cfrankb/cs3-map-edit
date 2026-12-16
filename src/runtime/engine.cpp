@@ -134,8 +134,19 @@ Engine::bossDraw_t Engine::planBossDraw(const CBoss &boss, const int frameW, con
         plan.bRect.y - HP_BAR_HEIGHT - HP_BAR_SPACING + boss.data()->hpbar_off_y,
         MAX_HP_GAUGE,
         HP_BAR_HEIGHT};
+    // top-edge pin (boss-healthbar-top-pin plan): keep the details block
+    // under the score line when the boss rides the top of the camera
+    // window; the score row occupies sRect.y + [Y_STATUS,
+    // Y_STATUS + FONT_SIZE) and the name sits one FONT_SIZE above
+    // hRect.y, so flooring at the sum keeps name + bar on screen
+    const int hFloor = plan.sRect.y + Y_STATUS + 2 * FONT_SIZE;
+    plan.hRect.y = std::max(plan.hRect.y, hFloor);
     plan.visible = betweenRect(plan.bRect, plan.sRect);
-    plan.hpVisible = boss.data()->show_details && betweenRect(plan.hRect, plan.sRect);
+    // the details block (bar + name) rides the sprite: an off-screen boss
+    // keeps its gauge hidden (the top-pin above used to leave a floating
+    // bar for bosses that walked out of the camera window)
+    plan.hpVisible = boss.data()->show_details && plan.visible &&
+                     betweenRect(plan.hRect, plan.sRect);
     // draw_walkbox debug overlay (bosses.ini): the CBoss::canMove probe box
     // in the same 8px boss-grid space as bRect; mirrors canMove's mode
     // switch, keep the two in sync. The anchor box spans [boss, boss+w);
@@ -742,6 +753,8 @@ void Engine::gatherActors(std::vector<sprite_t> &sprites, CGame &game, const CMa
                     .aim = monster.getAim(),
                     .attr = attr,
                     .frame = monster.frame(),
+                    .frozen = monster.isFrozen(),
+                    .heldAnim = monster.heldAnim(),
                 });
         }
     }

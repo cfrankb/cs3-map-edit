@@ -104,6 +104,8 @@ CActor::CActor(CActor &&other) noexcept
       m_tileID(other.m_tileID),
       m_attr(other.m_attr),
       m_ttl(other.m_ttl),
+      m_freezeTimer(other.m_freezeTimer),
+      m_heldAnim(other.m_heldAnim),
       m_origin(other.m_origin),
       m_path(std::move(other.m_path))
 {
@@ -121,6 +123,8 @@ CActor::CActor(CActor &&other) noexcept
     other.m_ttl = CActor::NoTTL;
     other.m_attr = 0;
     other.m_origin = Pos{0, 0};
+    other.m_freezeTimer = 0;
+    other.m_heldAnim = NO_HELD_ANIM;
 }
 
 CActor &CActor::operator=(CActor &&other) noexcept
@@ -141,6 +145,8 @@ CActor &CActor::operator=(CActor &&other) noexcept
         m_ttl = other.m_ttl;
         m_attr = other.m_attr;
         m_origin = other.m_origin;
+        m_freezeTimer = other.m_freezeTimer;
+        m_heldAnim = other.m_heldAnim;
 
         other.m_x = 0;
         other.m_y = 0;
@@ -154,6 +160,8 @@ CActor &CActor::operator=(CActor &&other) noexcept
         other.m_ttl = CActor::NoTTL;
         other.m_attr = 0;
         other.m_origin = Pos{0, 0};
+        other.m_freezeTimer = 0;
+        other.m_heldAnim = NO_HELD_ANIM;
     }
     return *this;
 }
@@ -548,6 +556,14 @@ bool CActor::readCommon(ReadFunc readfile)
         m_transitDX = 0;
         m_transitDY = 0;
     }
+    // actor freeze mechanic (M1): appended fields, ENGINE_VERSION 0x0201000a.
+    // A stale held frame can only mis-draw one grey frame: TileSet/CFrameSet
+    // lookups are bounds-checked, so no sanitize needed (m_tileMainLayer
+    // precedent, animator.cpp read()).
+    if (!readfile(&m_freezeTimer, sizeof(m_freezeTimer)))
+        return false;
+    if (!readfile(&m_heldAnim, sizeof(m_heldAnim)))
+        return false;
     return true;
 }
 
@@ -619,6 +635,11 @@ bool CActor::writeCommon(WriteFunc writefile) const
     if (!writefile(&m_transitDX, sizeof(m_transitDX)))
         return false;
     if (!writefile(&m_transitDY, sizeof(m_transitDY)))
+        return false;
+    // actor freeze mechanic (M1): appended fields, ENGINE_VERSION 0x0201000a
+    if (!writefile(&m_freezeTimer, sizeof(m_freezeTimer)))
+        return false;
+    if (!writefile(&m_heldAnim, sizeof(m_heldAnim)))
         return false;
     return true;
 }

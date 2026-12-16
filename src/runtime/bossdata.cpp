@@ -793,6 +793,40 @@ namespace
                 d.hpbar_off_y = v.size() > 1 ? v[1] : 0;
             }
 
+            // `phase switch at 75%, 50%, 25%` (boss-phases plan M1):
+            // hp-% thresholds, dropped outside 1..99, capped at 3 switches
+            // (4 phases), stored descending for the M2 phase() math.
+            if (fields.count("phase_switch"))
+            {
+                for (int p : parseNumberList(fields.at("phase_switch")))
+                {
+                    if (p <= 0 || p >= 100)
+                    {
+                        LOGW("Warning: boss '%s' phase switch '%d%%' outside 1..99; dropped\n",
+                             name.c_str(), p);
+                        continue;
+                    }
+                    if (d.phaseCount >= 3)
+                    {
+                        LOGW("Warning: boss '%s' exceeds 3 phase switches; '%d%%' ignored\n",
+                             name.c_str(), p);
+                        continue;
+                    }
+                    d.phasePct[d.phaseCount++] = static_cast<uint8_t>(p);
+                }
+                for (uint8_t i = 1; i < d.phaseCount; ++i)
+                {
+                    for (uint8_t j = i; j > 0 && d.phasePct[j - 1] < d.phasePct[j]; --j)
+                    {
+                        const uint8_t tmp = d.phasePct[j - 1];
+                        d.phasePct[j - 1] = d.phasePct[j];
+                        d.phasePct[j] = tmp;
+                    }
+                }
+            }
+            // highest phase any `phase=` on this boss may name
+            const int maxPhase = d.phaseCount + 1;
+
             // skill NAME rate=N entries in file order (plan §2/§3);
             // unknown token -> LOGE + skipped, 5th line -> LOGW + ignored
             const std::string skillStr = get("skill");
@@ -828,11 +862,38 @@ namespace
                 uint8_t rate = 0;
                 bulletSpec_t spec;
                 bool hasTile = false;
+                uint32_t phaseMask = 0xFFFFFFFFu; // absent phase= = all phases
                 std::string kv;
                 while (is >> kv)
                 {
                     if (kv.rfind("rate=", 0) == 0)
                         rate = toU8(kv.substr(5), "skill rate");
+                    else if (kv.rfind("phase=", 0) == 0)
+                    {
+                        // boss-phases plan M1: `phase=2,3` castable mask;
+                        // out-of-range numbers LOGW + clamp to the declared
+                        // phase range 1..maxPhase
+                        const std::vector<int> phases = parseNumberList(kv.substr(6));
+                        if (phases.empty())
+                            LOGW("Warning: boss '%s' skill '%s' phase= without "
+                                 "phase numbers; all phases\n",
+                                 name.c_str(), token.c_str());
+                        else
+                        {
+                            phaseMask = 0;
+                            for (int p : phases)
+                            {
+                                if (p < 1 || p > maxPhase)
+                                {
+                                    LOGW("Warning: boss '%s' skill '%s' phase %d "
+                                         "outside 1..%d; clamped\n",
+                                         name.c_str(), token.c_str(), p, maxPhase);
+                                    p = p < 1 ? 1 : maxPhase;
+                                }
+                                phaseMask |= 1u << (p - 1);
+                            }
+                        }
+                    }
                     else if (!isBullet && (kv.rfind("tile=", 0) == 0 || kv.rfind("algo=", 0) == 0 ||
                                            kv.rfind("sound=", 0) == 0 || kv.rfind("ttl=", 0) == 0))
                         LOGW("Warning: boss '%s' bullet key '%s' on non-BULLET skill '%s'; ignored\n",
@@ -870,6 +931,7 @@ namespace
                 }
                 d.skills[d.skillCount].skill = static_cast<uint8_t>(idx);
                 d.skills[d.skillCount].rate = rate;
+                d.skills[d.skillCount].phaseMask = phaseMask;
                 if (isBullet)
                     d.skills[d.skillCount].bullet = spec;
                 ++d.skillCount;
@@ -1054,6 +1116,26 @@ namespace
                 if (item == "flags")
                 {
                     seq.fields["flags"] = joinSpace(e, 1);
+                    continue;
+                }
+
+                // boss-phases plan M1: `phase switch at 75%, 50%, 25%`
+                // (multi-word key; values ride to BossAccum::build)
+                if (item == "phase")
+                {
+                    if (e.size() < 3 || e[1] != "switch" || e[2] != "at")
+                    {
+                        LOGW("Warning: unknown field '%s' on line %d: %s\n",
+                             item.c_str(), lineNo, t.c_str());
+                        continue;
+                    }
+                    if (e.size() < 4)
+                    {
+                        LOGW("Warning: 'phase switch at' on line %d is missing a value: %s\n",
+                             lineNo, t.c_str());
+                        continue;
+                    }
+                    seq.fields["phase_switch"] = joinSpace(e, 3);
                     continue;
                 }
 
@@ -1276,6 +1358,53 @@ std::vector<bossSkillDef_t> g_skillDefs = {
      .telegraphColor = TELEGRAPH_RED,
      .baseFrame = FX_ICE_SPIKES_BASEID,
      .hitboxFile = "ICE_SPIKE.json",
+     .frames = {},
+     .firstHitFrame = -1,
+     .lastHitFrame = -1},
+    // boss-phases plan M3: scatter variants of the two rows above. No
+    // hitboxFile: the landing side resolves by effectId through skillForFx
+    // (first match = the base row), so a shower meteor damages exactly like
+    // a single meteor -- the skill is the volume, not the weight. Longer
+    // telegraph because more tiles must be read by the player.
+    {.name = "METEOR_SHOWER",
+     .kind = SKILL_FX_MULTI,
+     .effectId = FX_FIRE_COLUMN,
+     .telegraphFx = -1,
+     .telegraphTtl = 24,
+     .damage = 24,
+     .baseFrame = FX_FIRE_COLUMN_BASEID,
+     .frames = {},
+     .firstHitFrame = -1,
+     .lastHitFrame = -1},
+    {.name = "ICE_STORM",
+     .kind = SKILL_FX_MULTI,
+     .effectId = FX_ICE_SPIKES,
+     .telegraphFx = -1,
+     .telegraphTtl = 24,
+     .damage = 0,
+     .freeze_on_hit = true,
+     .telegraphColor = TELEGRAPH_RED,
+     .baseFrame = FX_ICE_SPIKES_BASEID,
+     .frames = {},
+     .firstHitFrame = -1,
+     .lastHitFrame = -1},
+    // boss-phases plan M4: kind marker; the cast is a boss move, no fx
+    // payload (the jump cue fx are hard-wired in game_ai)
+    {.name = "TELEPORT",
+     .kind = SKILL_TELEPORT,
+     .frames = {},
+     .firstHitFrame = -1,
+     .lastHitFrame = -1},
+    // boss-phases plan M5: player damage rides the base METEOR row through
+    // skillForFx(FX_FIRE_COLUMN) (this row's damage only picks the
+    // telegraph color); the tile burn scan keys on the landing fx id
+    {.name = "FIREWALL",
+     .kind = SKILL_FIREWALL,
+     .effectId = FX_FIRE_COLUMN,
+     .telegraphFx = -1,
+     .telegraphTtl = 30,
+     .damage = 24,
+     .baseFrame = FX_FIRE_COLUMN_BASEID,
      .frames = {},
      .firstHitFrame = -1,
      .lastHitFrame = -1},

@@ -79,6 +79,12 @@ public:
     void setHP(const int hp) { m_hp = hp; }
     int hp() const { return m_hp; }
     int maxHp() const;
+    // boss-phases plan M2: hp the boss spawned with (skill-scaled maxHp at
+    // spawn), serialized so phase math survives save/load unchanged
+    int initialHp() const { return m_initialHp; }
+    // 1-based combat phase from the current hp % vs the ini
+    // `phase switch at` thresholds (descending); 1 when none declared
+    int phase() const;
     bool sustainDamage(const int lostHP);
     bool isHidden() const { return m_state == Hidden; }
     bool isDone() const { return m_state == Hidden; }
@@ -173,6 +179,8 @@ private:
     int16_t m_x = 0;
     int16_t m_y = 0;
     int m_hp = 0;
+    int m_initialHp = 0; // set at spawn/read; CBoss member = serialized-state
+                         // change (ENGINE_VERSION 0x02010009, plan M2)
     BossState m_state = Patrol;
     int m_speed = 0;
     JoyAim m_aim = AIM_NONE;

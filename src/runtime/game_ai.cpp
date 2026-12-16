@@ -35,6 +35,7 @@
 #include "tilesdefs.h"
 #include "gamesfx.h"
 #include "animzdata.h"
+#include "animator.h"
 #include "valstore.h"
 
 namespace GamePrivate
@@ -44,6 +45,15 @@ namespace GamePrivate
         CRUSHER_SPEED_MASK = 3,
         AUTOKILL = -1024,
         RESPAWN_SLICE = 7,
+        // boss-phases plan M3: SKILL_FX_MULTI scatter shape
+        // ponytail: literals; promote to registry row knobs if bosses want variety
+        MULTI_TARGETS = 5,
+        MULTI_SPREAD = 3,  // tile radius around the player
+        MULTI_STAGGER = 3, // extra lead ticks per extra target
+        TELEPORT_LEAD = 30, // plan M4: teleport tell length (ticks)
+        TELEPORT_SIL = 6,   // M4b addendum: locked-destination silhouette
+                            // window, 1/4 s at 24 Hz
+        FIREWALL_TILES = 7  // plan M5: fire-column line length (tiles)
         // RESPAWN_DELAY / MONSTER_TELL_LEAD / ICE_CUBE_DAMAGE live in the valstore now
     };
 }
@@ -266,6 +276,71 @@ static const bossSkill_t *special1Slot(const bossData_t *bd)
     return nullptr;
 }
 
+// boss-phases plan M4 (+ M4b silhouette addendum): jump the boss onto a
+// free tile adjacent to the player. Free = every tile the boss's hitbox
+// footprint would cover is in-map, not solid and (at pick time only) not
+// the player's own tile. No candidate = the spent tell fizzles. Smoke cue
+// at both ends.
+// ponytail: NORMAL-mode footprint (hitbox at anchor) only; WALKBOX_*
+// margins are not re-checked at the destination.
+
+// footprint legality, minus the player-tile exclusion: the player may
+// walk into a locked silhouette and still get jumped on
+static bool teleportSpotLegal(CBoss &boss, const Pos &anchor)
+{
+    const int tw = (boss.hitbox().width + 1) / 2;  // footprint in tiles
+    const int th = (boss.hitbox().height + 1) / 2;
+    for (int ty = anchor.y; ty < anchor.y + th; ++ty)
+    {
+        for (int tx = anchor.x; tx < anchor.x + tw; ++tx)
+        {
+            const Pos t{static_cast<int16_t>(tx), static_cast<int16_t>(ty)};
+            if (!CGame::getMap().isValid(tx, ty) || boss.isSolid(t))
+                return false;
+        }
+    }
+    return true;
+}
+
+// M4b: the destination rolls at tell EXPIRY (tick-seeded rng) so it can
+// lock in before the jump and hold the silhouette window
+bool CGame::pickTeleportTarget(CBoss &boss, Pos &out)
+{
+    const Pos ppos = m_player.pos();
+    std::vector<Pos> cands;
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            const Pos c{static_cast<int16_t>(ppos.x + dx), static_cast<int16_t>(ppos.y + dy)};
+            if (!teleportSpotLegal(boss, c) || c == ppos)
+                continue;
+            cands.push_back(c);
+        }
+    }
+    if (cands.empty())
+        return false;
+    out = cands[static_cast<size_t>(
+        getRandom().range(0, static_cast<int>(cands.size())))];
+    return true;
+}
+
+// jump to a locked destination; re-validates the map (a monster may have
+// wandered in) but never the player tile. Returns false (boss stays) if
+// the spot went solid.
+bool CGame::teleportBossTo(CBoss &boss, const Pos &tile)
+{
+    if (!teleportSpotLegal(boss, tile))
+        return false;
+    const Pos old = boss.worldPos();
+    const int16_t gran = boss.getGranularFactor();
+    boss.move(static_cast<int16_t>(tile.x * gran), static_cast<int16_t>(tile.y * gran));
+    // departure + arrival cue (renderer blue deferred: plan notes 4)
+    spawnFx(FX_SMOKE_BOMB, old.x, old.y);
+    spawnFx(FX_SMOKE_BOMB, tile.x, tile.y);
+    return true;
+}
+
 void CGame::handleBossHitboxContact(CBoss &boss, const uint32_t ticks)
 {
     int playerDamage = 0;
@@ -282,7 +357,9 @@ void CGame::handleBossHitboxContact(CBoss &boss, const uint32_t ticks)
         auto &rng = getRandom();
         rng.setTick(ticks);
         // rate 0 = declared but never lands (rng.range degenerates at 0)
-        special1Ok = special1Rate > 0 && rng.range(0, special1Rate) == 0;
+        // plan M2: outside the slot's phase mask the contact never lands
+        special1Ok = special1Rate > 0 && rng.range(0, special1Rate) == 0 &&
+                     (s1->phaseMask & (1u << (boss.phase() - 1))) != 0;
     }
 
     //  Attack hitbox: affect all tiles it overlaps that hold the player
@@ -290,8 +367,13 @@ void CGame::handleBossHitboxContact(CBoss &boss, const uint32_t ticks)
                          (void)type;
                          // the player's identity is their position (P0)
                          return m_player.pos() == p; }, [&boss, this, &playerDamage, special1Ok](const HitResult &r) {
-        if (r.type == BossData::SPECIAL1 && !special1Ok)
-            return;                                                 // rate-gated: this tick whiffs
+        // lunge-telegraph plan S3 (M2): SPECIAL1 contact only lands from
+        // the telegraphed Attack window — outside it no tell preceded, so
+        // the damage would be unheralded. The rate gate keeps throttling
+        // hits inside the window exactly as before.
+        if (r.type == BossData::SPECIAL1 &&
+            (boss.state() != CBoss::BossState::Attack || !special1Ok))
+            return; // outside the told window or rate-gated: this tick whiffs
         playerDamage = std::max(boss.damage(r.type), playerDamage); // find player damage
     });
 
@@ -353,6 +435,44 @@ void CGame::manageBosses(const uint32_t ticks)
     for (size_t bi = 0; bi < m_bosses.size(); ++bi)
     {
         auto &boss = m_bosses[bi];
+        // boss-phases plan M4 + M4b addendum: teleport tell/jump fire/drop.
+        // Runs ahead of the Hidden/Death skips so a hiding or dying boss
+        // spends its tell instead of parking the sentinel forever. Two
+        // phases: the tileX < 0 glow tell expires into a locked
+        // destination (tileX >= 0) with a 1/4 s silhouette window, then
+        // the locked entry expires into the jump.
+        for (size_t k = 0; k < m_pendingFx.size(); ++k)
+        {
+            if (m_pendingFx[k].effectId != TELEPORT_TELL ||
+                m_pendingFx[k].glowCaster != static_cast<int16_t>(bi))
+                continue;
+            const bool out = boss.state() == CBoss::BossState::Hidden ||
+                             boss.state() == CBoss::BossState::Death;
+            pendingFx_t &tell = m_pendingFx[k];
+            if (!out && tell.ticks > 0)
+                break; // current phase still running
+            if (!out && tell.tileX < 0)
+            {
+                // M4b: glow tell expired - roll and lock the destination,
+                // opening the silhouette window (renderer previews the
+                // boss at the landing tile, flashing red/yellow)
+                Pos dest;
+                if (pickTeleportTarget(boss, dest))
+                {
+                    tell.tileX = dest.x;
+                    tell.tileY = dest.y;
+                    tell.ticks = TELEPORT_SIL;
+                }
+                else
+                    m_pendingFx.erase(m_pendingFx.begin() + static_cast<ptrdiff_t>(k));
+                break;
+            }
+            const Pos dest{tell.tileX, tell.tileY};
+            m_pendingFx.erase(m_pendingFx.begin() + static_cast<ptrdiff_t>(k));
+            if (!out)
+                teleportBossTo(boss, dest); // re-validates; silent fizzle
+            break;
+        }
         if (boss.state() == CBoss::BossState::Hidden)
             continue;
 
@@ -406,6 +526,10 @@ void CGame::manageBosses(const uint32_t ticks)
                 const bossSkill_t &slot = bd->skills[i];
                 if (slot.rate == 0 || rng.range(0, slot.rate) != 0)
                     continue; // rate 0 = declared, never cast
+                // boss-phases plan M2: the slot's phase mask must cover the
+                // boss's current phase (default mask = all phases)
+                if (!(slot.phaseMask & (1u << (boss.phase() - 1))))
+                    continue;
                 const bossSkillDef_t &sk = g_skillDefs[slot.skill];
                 switch (sk.kind)
                 {
@@ -415,20 +539,93 @@ void CGame::manageBosses(const uint32_t ticks)
                 case SKILL_SPECIAL1:
                     break; // no cast spawn — rate-gates the contact hit-test instead
                 case SKILL_FX:
+                case SKILL_FX_MULTI:
+                {
                     // warn first: severity-colored tile hint (RED damage >=
                     // TELEGRAPH_RED_DAMAGE) for the row's telegraphTtl, then
                     // the strike lands where he stands (tickFx spawns);
                     // telegraphTtl 0 = legacy immediate spawn, no warning
-                    if (sk.telegraphTtl > 0)
-                        scheduleFx(sk.effectId, player.x(), player.y(), sk.telegraphTtl,
-                                   sk.telegraphColor ? sk.telegraphColor : telegraphColorFor(sk.damage),
-                                   static_cast<int>(bi));
-                    else
-                        spawnFx(sk.effectId, player.x(), player.y());
-                    if (sk.telegraphFx >= 0)
-                        spawnFx(sk.telegraphFx, player.x(), player.y());
+                    // boss-phases plan M3: MULTI scatters N rng-offset tiles
+                    // around the player with staggered leads (a pattern the
+                    // player walks out of, not one tile to flee)
+                    const int casts = sk.kind == SKILL_FX_MULTI ? MULTI_TARGETS : 1;
+                    const int color = sk.telegraphColor ? sk.telegraphColor
+                                                        : telegraphColorFor(sk.damage);
+                    for (int c = 0; c < casts; ++c)
+                    {
+                        int tx = player.x();
+                        int ty = player.y();
+                        if (casts > 1)
+                        {
+                            tx += rng.range(0, 2 * MULTI_SPREAD + 1) - MULTI_SPREAD;
+                            ty += rng.range(0, 2 * MULTI_SPREAD + 1) - MULTI_SPREAD;
+                            tx = std::clamp(tx, 0, m_map.width() - 1);
+                            ty = std::clamp(ty, 0, m_map.height() - 1);
+                        }
+                        if (sk.telegraphTtl > 0)
+                            scheduleFx(sk.effectId, tx, ty,
+                                       sk.telegraphTtl + c * MULTI_STAGGER,
+                                       color, static_cast<int>(bi));
+                        else
+                            spawnFx(sk.effectId, tx, ty);
+                        if (sk.telegraphFx >= 0)
+                            spawnFx(sk.telegraphFx, tx, ty);
+                    }
                     playSound(bd->attack_sound);
                     break;
+                }
+                case SKILL_TELEPORT:
+                {
+                    // plan M4: one tell in flight per boss (no re-cast while
+                    // one is pending); it fires in the loop head above,
+                    // where the destination pick gets the tick-seeded rng
+                    bool armed = false;
+                    for (const pendingFx_t &p : m_pendingFx)
+                        armed = armed || (p.effectId == TELEPORT_TELL &&
+                                          p.glowCaster == static_cast<int16_t>(bi));
+                    if (!armed)
+                    {
+                        m_pendingFx.push_back(pendingFx_t{TELEPORT_TELL, -1, -1,
+                                                          TELEPORT_LEAD, TELEGRAPH_YELLOW,
+                                                          static_cast<int16_t>(bi)});
+                        playSound(SOUND_BOSS_TELEPORT);
+                    }
+                    break;
+                }
+                case SKILL_FIREWALL:
+                {
+                    // plan M5: a wall of staggered fire columns running from
+                    // the boss toward the player along the dominant cardinal
+                    // axis; each tile telegraphs red and strikes 3 ticks
+                    // after its predecessor (the player walks out of the
+                    // line, not off one tile). Landings resolve through the
+                    // base METEOR row; CGame::burnTile scans each tile
+                    const Pos from = boss.worldPos();
+                    const int dx = player.x() - from.x;
+                    const int dy = player.y() - from.y;
+                    const int aim = std::abs(dx) >= std::abs(dy)
+                                        ? (dx < 0 ? AIM_LEFT : AIM_RIGHT)
+                                        : (dy < 0 ? AIM_UP : AIM_DOWN);
+                    const int color = sk.telegraphColor ? sk.telegraphColor
+                                                        : telegraphColorFor(sk.damage);
+                    Pos t = from;
+                    for (int c = 0; c < FIREWALL_TILES; ++c)
+                    {
+                        t = translate(t, aim);
+                        if (!m_map.isValid(t.x, t.y))
+                            break;
+                        if (sk.telegraphTtl > 0)
+                            scheduleFx(sk.effectId, t.x, t.y,
+                                       sk.telegraphTtl + c * MULTI_STAGGER,
+                                       color, static_cast<int>(bi));
+                        else
+                            spawnFx(sk.effectId, t.x, t.y);
+                        if (sk.telegraphFx >= 0)
+                            spawnFx(sk.telegraphFx, t.x, t.y);
+                    }
+                    playSound(bd->attack_sound);
+                    break;
+                }
                 }
             }
             handleBossPath(boss);
@@ -445,8 +642,10 @@ void CGame::manageBosses(const uint32_t ticks)
             // fires MONSTER_TELL_LEAD ticks later, so every attack is
             // preceded by a clue.
             const bossSkill_t *s1 = special1Slot(bd);
+            // plan M2: the SPECIAL1 lunge obeys the slot's phase mask too
             const bool slotArmed = s1 && s1->rate > 0 &&
-                                   boss.state() != CBoss::BossState::Attack;
+                                   boss.state() != CBoss::BossState::Attack &&
+                                   (s1->phaseMask & (1u << (boss.phase() - 1)));
             bool lunge = false;
             if (slotArmed && due != 0)
             {
@@ -528,6 +727,12 @@ void CGame::manageMonsters(const uint32_t ticks)
         if (isDeleted(i))
             continue;
         CActor &actor = m_monsters[i];
+        // actor freeze mechanic (M2): a frozen mob is inert — no AI
+        // dispatch, no movement, no contact damage. Its timer decays in
+        // decTimers() like every other CActor's; thawing releases the
+        // held anim frame there.
+        if (actor.isFrozen())
+            continue;
         const Pos pos = actor.pos();
         // AI def comes from the actor's own identity (P0), not the cell stamp
         const uint16_t tileID = actor.tileID();
@@ -931,6 +1136,117 @@ void CGame::handleIceCube(CActor &actor)
 
     // Move one tile
     shadowActorMove(actor, aim);
+}
+
+// boss-phases plan M5: one-shot burn when a fire-column strike lands on a
+// tile. Mirrors blastRadius' per-actor branches for the single tile:
+// barrels are lit, mob monsters die, icecubes melt, bosses take the base
+// fire-column row's damage unless BOSS_FLAG_FIRE_IMMUNE. The player is
+// left to the fx hitbox pass (addHealth's invincibility window throttles
+// repeats there). Hidden/Death bosses are not skipped: sustainDamage's
+// death guard already no-ops corpse hits (blastRadius ruling).
+void CGame::burnTile(const Pos &pos)
+{
+    const bossSkillDef_t *fire = skillForFx(FX_FIRE_COLUMN);
+    if (!fire)
+        return;
+    if (m_map.isValid(pos.x, pos.y))
+    {
+        const int id = findMonsterAt(pos.x, pos.y);
+        if (id != INVALID)
+        {
+            CActor &actor = m_monsters[id];
+            const bool mob = actor.type() == TYPE_MONSTER ||
+                             actor.type() == TYPE_DRONE ||
+                             actor.type() == TYPE_VAMPLANT ||
+                             actor.type() == TYPE_MONSTERV3 ||
+                             actor.type() == TYPE_GHOST ||
+                             actor.type() == TYPE_EGG;
+            if (actor.type() == TYPE_BARREL)
+                fuseBarrel(pos); // lit fuse (blastRadius branch)
+            else if (actor.type() == TYPE_ICECUBE)
+            {
+                spawnFx(FX_SFX_EXPLOSION6, pos.x, pos.y); // melt
+                m_monsters.erase(m_monsters.begin() + id);
+                rebuildMonsterGrid();
+            }
+            else if (mob)
+            {
+                playSound(monsterVoiceFor(actor.tileID()).die);
+                spawnFx(FX_SFX_EXPLOSION0, pos.x, pos.y);
+                m_monsters.erase(m_monsters.begin() + id);
+                rebuildMonsterGrid();
+            }
+        }
+    }
+    for (auto &boss : m_bosses)
+    {
+        if (boss.data()->flags & BOSS_FLAG_FIRE_IMMUNE)
+            continue;
+        int bossDamage = 0;
+        boss.testHitbox1(m_map, [&pos](const Pos &p, const auto type) {
+            return type != BossData::HitBoxType::SPECIAL1 && p == pos;
+        },
+                         [&fire, &bossDamage](const HitResult &) {
+                             bossDamage = fire->damage; //
+                         });
+        if (bossDamage)
+            boss.sustainDamage(bossDamage);
+    }
+}
+
+// Actor freeze mechanic (M1, docs/plans/actor_freeze_concept.md): the single
+// entry every mob-freeze trigger routes through. Type-gated to the approved
+// freeze-capable mobs (bosses are CBoss, never reached here); repeat hits
+// while frozen are throttled so the held frame is snapshotted exactly once at
+// the freeze edge. Snapshot mirrors the two draw paths (calcSpecialFrame's
+// aim-row formula vs the animator's per-species m_tileMainLayer frame) so a
+// frozen mob holds exactly the frame on screen. Frozen mobs are greyed out
+// and animation-halted per maintainer ruling 2026-12-14.
+void CGame::freezeActor(CActor &actor, const int ticks)
+{
+    const uint8_t type = actor.type();
+    if (!(type == TYPE_MONSTER || type == TYPE_MONSTERV3 ||
+          type == TYPE_GHOST || type == TYPE_VAMPLANT || type == TYPE_DRONE))
+        return; // bosses, bullets, hazards and eggs are freeze-immune
+    if (actor.isFrozen() || ticks <= 0)
+        return; // throttle: never re-slave a held frame
+    actor.freeze(ticks);
+    playSound(SOUND_FREEZE_SHATTER);
+    if (!m_animator)
+        return;
+    const uint16_t tileID = actor.tileID();
+    if (m_animator->isSpecialCase(tileID))
+    {
+        const animzInfo_t info = m_animator->getSpecialInfo(tileID);
+        if (info.frames)
+        {
+            int saim = static_cast<int>(actor.getAim());
+            if (type == TYPE_DRONE)
+                saim &= 1; // mirrors calcSpecialFrame
+            actor.setHeldAnim(static_cast<uint16_t>(
+                saim * info.frames + info.base + info.offset));
+        }
+    }
+    else
+    {
+        const uint16_t j = m_animator->at(tileID);
+        if (j != CAnimator::NO_ANIMZ)
+            actor.setHeldAnim(j);
+    }
+}
+
+// Mirrors burnTile's single-tile mob lookup: freezes the mob standing on the
+// struck tile for the shared ID_FREEZE_TIMER duration. No EVENT_FREEZE
+// banner (that is the trap's dialect); the shatter lives in freezeActor.
+void CGame::freezeTile(const Pos &pos)
+{
+    if (!m_map.isValid(pos.x, pos.y))
+        return;
+    const int id = findMonsterAt(pos.x, pos.y);
+    if (id == INVALID)
+        return;
+    freezeActor(m_monsters[id], getValStore(ID_FREEZE_TIMER));
 }
 
 void CGame::blastRadius(const Pos &pos, const size_t radius, const int damage, std::set<int, std::greater<int>> &deletedMonsters)

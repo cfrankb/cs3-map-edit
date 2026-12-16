@@ -206,6 +206,42 @@ public:
     {
         return m_origin;
     }
+    // actor freeze mechanic (docs/plans/actor_freeze_concept.md): the
+    // shared player+mob freeze clock (player since M2; see CGame's
+    // freezePlayer/freezeActor). freeze() is called by
+    // CGame::freezeActor (type gate + held-frame snapshot + sound live
+    // there); manageMonsters() decrements and gates once per tick.
+    // A frozen actor does not move, deal contact damage or animate: the
+    // draw passes hold m_heldAnim (the frame captured at the freeze edge)
+    // and grey it out. Thawing (decFreeze reaching 0) releases the hold.
+    static constexpr uint16_t NO_HELD_ANIM = 0xffff; // mirrors CAnimator::NO_ANIMZ
+    void freeze(const int ticks)
+    {
+        m_freezeTimer = static_cast<uint16_t>(ticks > 0 ? ticks : 0);
+        if (!m_freezeTimer)
+            m_heldAnim = NO_HELD_ANIM;
+    }
+    bool isFrozen() const
+    {
+        return m_freezeTimer != 0;
+    }
+    uint16_t freezeTimer() const
+    {
+        return m_freezeTimer;
+    }
+    void decFreeze()
+    {
+        if (m_freezeTimer && --m_freezeTimer == 0)
+            m_heldAnim = NO_HELD_ANIM;
+    }
+    uint16_t heldAnim() const
+    {
+        return m_heldAnim;
+    }
+    void setHeldAnim(const uint16_t frame)
+    {
+        m_heldAnim = frame;
+    }
 
 private:
     uint8_t m_x = 0;
@@ -250,6 +286,12 @@ private:
     uint16_t m_tileID = 0;
     uint8_t m_attr = 0;
     int32_t m_ttl = 0;
+    // actor freeze mechanic (docs/plans/actor_freeze_concept.md M1): the
+    // freeze countdown and the animz frame held while frozen (NO_HELD_ANIM
+    // = live animation). Wire record appended at the end of the record;
+    // ENGINE_VERSION 0x0201000a.
+    uint16_t m_freezeTimer = 0;
+    uint16_t m_heldAnim = NO_HELD_ANIM;
     Pos m_origin = {};
     template <typename ReadFunc>
     bool readCommon(ReadFunc readfile);

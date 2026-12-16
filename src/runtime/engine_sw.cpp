@@ -729,6 +729,17 @@ static const CGame::pendingFx_t *glowForBoss(const std::vector<CGame::pendingFx_
     return nullptr;
 }
 
+// boss-phases M4b addendum: locked teleport tell (tileX >= 0) whose
+// silhouette window is showing at the landing tile
+static const CGame::pendingFx_t *silhouetteForBoss(
+    const std::vector<CGame::pendingFx_t> &pending, const int idx)
+{
+    for (const CGame::pendingFx_t &p : pending)
+        if (p.effectId == CGame::TELEPORT_TELL && p.tileX >= 0 && p.glowCaster == idx)
+            return &p;
+    return nullptr;
+}
+
 // charge glow (combat-cues B3, parity gap 6): additive re-blit of the
 // actor's own pixels onto the viewport (hw drawGlowBlit). The severity
 // colours mirror hw's texture colour mods: yellow (255,255,0) keeps R+G,
@@ -1059,11 +1070,15 @@ void EngineSW::drawViewPortDynamic(CFrame &bitmap)
     {
         if (m_ctx.m_animator->isSpecialCase(sprite.tileID))
             continue; // special cases draw after fx-back below
-        const uint16_t j = m_ctx.m_animator->at(sprite.tileID);
+        // actor freeze mechanic (M1): hold the frame on screen, grey it out
+        const ColorMask mask = sprite.frozen ? COLOR_GRAYSCALE : COLOR_NOCHANGE;
+        const uint16_t j = sprite.heldAnim != 0xffff
+                               ? sprite.heldAnim
+                               : m_ctx.m_animator->at(sprite.tileID);
         CFrame *tile = j == CAnimator::NO_ANIMZ ? (*m_tiles)[sprite.tileID] : (*m_ctx.m_animz)[j];
         if (!tile)
             continue; // BUG-C8 guard mirrors the tile pass
-        drawActorSprite(bitmap, g, tile, sprite.x, sprite.y, COLOR_NOCHANGE, nullptr, shakeX, shakeY);
+        drawActorSprite(bitmap, g, tile, sprite.x, sprite.y, mask, nullptr, shakeX, shakeY);
         // charge glow (combat-cues B3, parity gap 6): windup tells pulse the
         // shooter sprite (hw drawGlowBlit mirror); addGlowBlit clips itself
         if (const CGame::pendingFx_t *glow =
@@ -1088,7 +1103,9 @@ void EngineSW::drawViewPortDynamic(CFrame &bitmap)
         CFrame *tile = calcSpecialFrame(sprite);
         if (tile == nullptr)
             continue; // BUG-C8: bad animz/tile index; skip like base tiles
-        drawActorSprite(bitmap, g, tile, sprite.x, sprite.y, COLOR_NOCHANGE, nullptr, shakeX, shakeY);
+        // actor freeze mechanic (M1): held frame picked in calcSpecialFrame
+        drawActorSprite(bitmap, g, tile, sprite.x, sprite.y,
+                        sprite.frozen ? COLOR_GRAYSCALE : COLOR_NOCHANGE, nullptr, shakeX, shakeY);
         // charge glow (combat-cues B3, parity gap 6): special-case actors too
         if (const CGame::pendingFx_t *glow =
                 glowAtTile(m_game->pendingFx(), sprite.x >> 4, sprite.y >> 4))
@@ -1221,6 +1238,27 @@ void EngineSW::drawBossses(CFrame &bitmap, const int mx, const int my, const int
                 addGlowBlit(bitmap, frame, x, y, glow->glowColor, glow->ticks, draw.mirrored);
         }
 
+        // boss-phases M4b addendum: teleport-arrival silhouette (mirror of
+        // the hw pass; a locked teleport tell previews the boss at the
+        // landing tile flashing red/yellow; addGlowBlit self-clips)
+        if (const CGame::pendingFx_t *sil =
+                silhouetteForBoss(m_game->pendingFx(), static_cast<int>(bi)))
+        {
+            const hitbox_t &hb = boss.data()->anchorBox();
+            const int gran = boss.getGranularFactor();
+            const int bx = sil->tileX * gran;
+            const int by = sil->tileY * gran;
+            const int bLeft = GRID_SIZE * (bx - hb.x);
+            const int silX = (draw.mirrored ? GRID_SIZE * (2 * bx + hb.width) - bLeft
+                                            : bLeft) -
+                             static_cast<int>(draw.sRect.x) + m_viewShakeX;
+            const int silY = GRID_SIZE * (by - hb.y) - static_cast<int>(draw.sRect.y) +
+                             m_viewShakeY;
+            addGlowBlit(bitmap, frame, silX, silY,
+                        ((sil->ticks >> 1) & 1) ? TELEGRAPH_YELLOW : TELEGRAPH_RED, sil->ticks,
+                        draw.mirrored);
+        }
+
         // draw_walkbox debug overlay (bosses.ini): green outline of the
         // canMove probe box, clipped like the healthbar block
         if (draw.wbVisible)
@@ -1263,12 +1301,11 @@ void EngineSW::drawBossses(CFrame &bitmap, const int mx, const int my, const int
             drawRect(bitmap, rectFullHp, BLACK, true);             // black background
             drawRect(bitmap, rectHp, boss.data()->color_hp, true); // orange hp bar
             drawRect(bitmap, rectFullHp, WHITE, false);            // white outline
-        }
 
-        // draw Boss Name
-        const int x = draw.hRect.x - draw.sRect.x;
-        const int y = draw.hRect.y - draw.sRect.y - FONT_SIZE;
-        drawFont6x6(bitmap, x, y, boss.name(), boss.data()->color_name, CLEAR);
+            // draw Boss Name
+            drawFont6x6(bitmap, x, y - FONT_SIZE, boss.name(),
+                        boss.data()->color_name, CLEAR);
+        }
     }
 }
 

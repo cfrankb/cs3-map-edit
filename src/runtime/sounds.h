@@ -82,5 +82,6 @@ enum SoundFx
     SOUND_MONSTER_07,     // harpy pain voice (monster_07.ogg, CC0 rubberduck 80-CC0-creature)
     SOUND_BOSS_ARACHINE_HISS,     // arachine lunge hiss (bug_13.ogg, CC0 rubberduck 80-CC0-creature-2)
     SOUND_BOSS_ARACHINE_HISS_ALT, // arachine hiss alt (bug_12.ogg, CC0 rubberduck 80-CC0-creature-2)
-    SOUND_COUNT,                  // total number of sounds
+    SOUND_BOSS_TELEPORT,    // boss teleport cast placeholder (boss_teleport.ogg <- Glitchedtones freesound 375972, CC0)
+    SOUND_COUNT,            // total number of sounds
 };

@@ -59,7 +59,6 @@ const NameValue kColors[] = {
     _N(DARK_BROWN2),
 };
 
-extern const NameValue kSounds[];
 const NameValue kSounds[] = {
     _N(SOUND_NONE),
     _N(SOUND_GRUUP),
@@ -121,6 +120,7 @@ const NameValue kSounds[] = {
     _N(SOUND_MONSTER_07),
     _N(SOUND_BOSS_ARACHINE_HISS),
     _N(SOUND_BOSS_ARACHINE_HISS_ALT),
+    _N(SOUND_BOSS_TELEPORT),
     _N(SOUND_COUNT),
 };
 
@@ -312,6 +312,7 @@ const NameValue kTiles[] = {
 
 const NameValue kFlags[] = {
     _N(FLAG_FIREBALL),
+    _N(BOSS_FLAG_FIRE_IMMUNE),
     _N(BOSS_FLAG_PROXIMITY_ATTACK),
     _N(BOSS_FLAG_ICE_DAMAGE),
 };

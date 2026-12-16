@@ -34,7 +34,9 @@ enum GameStat : uint16_t
     S_CLOSURE_TIMER,
     S_REVEAL_EXIT,
     S_IDLE_TIME,
-    S_FREEZE_TIMER,
+    S_FREEZE_TIMER, // retired (actor freeze M2): the player's freeze now
+                    // lives on its CActor; the slot stays so the stat keys
+                    // after it keep their values
     S_USER,
     S_TIME_TAKEN,
     S_PLAYER_HURT,

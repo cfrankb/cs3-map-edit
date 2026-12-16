@@ -1268,6 +1268,11 @@ CFrame *CGameMixin::calcSpecialFrame(const sprite_t &sprite)
         }
     }
     CFrameSet &animz = *m_animz;
+    // actor freeze mechanic (M1): held frame replaces the live animz math
+    if (sprite.heldAnim != 0xffff)
+    {
+        return animz[sprite.heldAnim];
+    }
     if (sprite.tileID == TILES_EGG_WHOLE)
     {
         return animz[ANIMZ_EGG_HATCH + sprite.frame];

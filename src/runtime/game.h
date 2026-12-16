@@ -118,6 +118,11 @@ public:
     size_t sanitiseMapTiles();
     bool move(const JoyAim dir);
     void manageMonsters(const uint32_t ticks);
+    // actor freeze mechanic (M1, docs/plans/actor_freeze_concept.md):
+    // hub freezes one type-gated mob + snapshots its held anim frame;
+    // freezeTile is the ICE_SPIKES landing trigger mirroring burnTile
+    void freezeActor(CActor &actor, const int ticks);
+    void freezeTile(const Pos &pos);
     void manageBosses(const uint32_t ticks);
     void manageSpawns(const uint32_t ticks);
     uint8_t managePlayer(const uint8_t *joystate);
@@ -186,23 +191,42 @@ public:
     // delayed fx strike (fx-boss-skills): warn the tile first (renderer
     // paints the red telegraph placeholder from pendingFx() for `ticks` =
     // the skill row's telegraphTtl), the fx spawns when the countdown
-    // expires in tickFx(). Transient: NOT serialized -- save/load drops
-    // pending strikes, the boss just recasts.
+    // expires in tickFx(). Saved since boss-phases plan M2: a save
+    // mid-cast restores the pending strikes/tells.
     struct pendingFx_t
     {
         int16_t effectId; // -1 = tell-only entry (telegraph/glow, no strike spawns)
+        // -2 = teleport tell (boss-phases plan M4 + M4b addendum): AI-side
+        // sentinel, glowCaster = boss-list index; tickFx counts it down but
+        // only CGame::manageBosses fires and removes it (the destination
+        // pick needs the tick-seeded rng of that loop). Two phases: while
+        // tileX < 0 it is the caster glow tell; on expiry manageBosses
+        // locks a destination into tileX/tileY and re-arms ticks for the
+        // red/yellow flashing silhouette window, then jumps on that expiry.
+        // Saved like any other pending entry.
         int16_t tileX;    // -1 = no target tile (boss bullet muzzle tell)
         int16_t tileY;
         int16_t ticks;
         uint8_t glowColor = TELEGRAPH_NONE;  // combat-cues B3: caster charge glow
         int16_t glowCaster = -1;             // boss-list index while glowing; -1 = tile tell
     };
+    static constexpr int16_t TELEPORT_TELL = -2;
     void scheduleFx(const int effectID, const int tileX, const int tileY, const int ticks,
                     const uint8_t telegraphColor = TELEGRAPH_RED, const int glowCaster = -1);
     // tell-only pending entry: telegraph tile and/or caster glow, no fx spawn
     void scheduleTell(const int tileX, const int tileY, const int ticks,
                       const uint8_t telegraphColor, const int glowCaster);
+    // boss-phases plan M4 + M4b addendum: pickTeleportTarget rolls a free
+    // tile adjacent to the player (NORMAL-mode hitbox footprint; no
+    // candidate = no jump); manageBosses calls it at tell expiry to lock
+    // the silhouette window, and teleportBossTo fires the jump on window
+    // expiry, re-validating the landing spot (player tile excepted).
+    bool pickTeleportTarget(CBoss &boss, Pos &out);
+    bool teleportBossTo(CBoss &boss, const Pos &tile);
     const std::vector<pendingFx_t> &pendingFx() const { return m_pendingFx; }
+    // pending told-lunge due ticks; public so tests can inject/inspect
+    // (same convention as getBosses())
+    std::vector<uint32_t> &bossLungeDue() { return m_bossLungeDue; }
     void tickFx();
     // B2 secret hint cadence (docs/plans/secret-hint-cadence-plan.md,
     // ruling 2026-12-09): when any cell of a secret attr (0x40-4f) group
@@ -295,10 +319,10 @@ private:
     std::vector<CActor> m_monsters;
     std::vector<CBoss> m_bosses;
     std::vector<fx_t> m_fx;
-    std::vector<pendingFx_t> m_pendingFx; // telegraph countdowns; not saved
+    std::vector<pendingFx_t> m_pendingFx; // telegraph countdowns; saved (plan M2)
     // SPECIAL1 lunge telegraph (docs/plans/special1-lunge-telegraph-plan.md
     // S1): pending told lunges keyed by boss-list index; due tick, 0 =
-    // none. Transient: NOT saved, cleared on level reset like m_pendingFx.
+    // none. Cleared on level reset; saved since boss-phases plan M2.
     uint32_t &lungeDue(const size_t i)
     {
         if (m_bossLungeDue.size() <= i)
@@ -332,8 +356,9 @@ private:
     void setQuiet(bool state);
     void updateMonsterGrid(const CActor &actor, const int index);
     void manageTrigger(const int x, const int y, const uint8_t attr);
-    // freeze trap mechanic: S_FREEZE_TIMER + banner + shatter cue; shared by
-    // the ATTR_FREEZE_TRAP trigger and the ICE_SPIKE skill's landing hit
+    // freeze mechanic: CActor freeze timer + shatter cue (actor freeze M2);
+    // shared by the ATTR_FREEZE_TRAP trigger (which adds its own
+    // EVENT_FREEZE banner) and the ICE_SPIKE skill's silent landing hit
     void freezePlayer();
 
     CGame();
@@ -358,6 +383,9 @@ private:
     bool pushChain(const int x, const int y, const JoyAim aim);
     bool fuseBarrel(const Pos &pos);
     void blastRadius(const Pos &pos, const size_t radius, const int damage, std::set<int, std::greater<int>> &deletedMonsters);
+    // boss-phases plan M5: single-tile burn at a fire-column strike landing
+    // (monsters/bosses only; player damage rides the fx hitbox pass)
+    void burnTile(const Pos &pos);
     bool queueRespawn(const CActor &actor);
     bool queueRespawn(const int actorIndex);
 

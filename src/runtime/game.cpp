@@ -70,13 +70,18 @@ namespace GamePrivate
     // 0x02010005: FX_KEY_GLOW sheet entry shifts the FX_SFX_* ids by one more
     // 0x02010006: combat-cues Track V FX_TARGET_MARK sheet entry shifts the
     // FX_SFX_* ids by one more (marker row is renderer-only, never spawned)
-    constexpr uint32_t ENGINE_VERSION = 0x02010008;
+    // 0x02010009: boss-phases plan M2 — CBoss wire gains initialHp (before
+    // the path block); save gets pendingFx + boss lunge-due sections after
+    // the fx block; old saves are rejected
+    // 0x0201000a: actor freeze mechanic M1 — CActor wire gains freezeTimer
+    // + heldAnim at the end of the common record; old saves are rejected
+    constexpr uint32_t ENGINE_VERSION = 0x0201000a;
     constexpr const char GAME_SIGNATURE[]{'C', 'S', '3', 'b'};
     // Minimum on-disk bytes of one saved monster/boss record: the fixed
     // serialized fields plus at least one path-tag byte (CActor common
-    // section is 11 fields >= 1 byte each; CBoss is 13 fixed bytes).
+    // section is 11 fields >= 1 byte each; CBoss is 15 fixed bytes).
     constexpr uint32_t MIN_ACTOR_RECORD = 12;
-    constexpr uint32_t MIN_BOSS_RECORD = 13;
+    constexpr uint32_t MIN_BOSS_RECORD = 15;
     Random g_randomz(12345, 0);
 
     // tile size for the spawnFx tile->pixel conversion (spec S1);
@@ -412,13 +417,17 @@ void CGame::consume()
     manageTrigger(x, y, attr); // clears the cell attr
 }
 
-// The freeze trap mechanic: the player is locked out of the input/phase clocks
-// and greyed out for ID_FREEZE_TIMER ticks. Shared by the ATTR_FREEZE_TRAP
-// trigger and the ICE_SPIKE boss skill (docs/plans/archive/new_boss_skill_ice_spike.md)
+// The freeze mechanic: the player is locked out of the input/phase clocks and
+// greyed out for ID_FREEZE_TIMER ticks. Shared by the ATTR_FREEZE_TRAP
+// trigger and the ICE_SPIKE boss skill (docs/plans/archive/new_boss_skill_ice_spike.md).
+// The EVENT_FREEZE banner is the trap's own dialect (docs/bugs/resolved/bug_ice_spike.md):
+// the skill freezes silently, so the caller emits it.
+// Actor freeze M2 (docs/plans/actor_freeze_concept.md): the countdown now
+// rides the player's own CActor timer, the same clock the mobs freeze on;
+// decTimers decays it at the old S_FREEZE_TIMER slot.
 void CGame::freezePlayer()
 {
-    m_gameStats->set(S_FREEZE_TIMER, getValStore(ID_FREEZE_TIMER));
-    m_events.emplace_back(EVENT_FREEZE);
+    m_player.freeze(getValStore(ID_FREEZE_TIMER));
     playSound(SOUND_FREEZE_SHATTER);
 }
 
@@ -428,8 +437,10 @@ void CGame::manageTrigger(const int x, const int y, const uint8_t attr)
     if (attr == ATTR_FREEZE_TRAP)
     {
         // C2: freeze-shatter (sound rides freezePlayer) + spikes (fx stays
-        // the per-design ice-cube dialect)
+        // the per-design ice-cube dialect); the banner is the trap's own
+        // dialect (bug_ice_spike: the boss skill must not claim it)
         freezePlayer();
+        m_events.emplace_back(EVENT_FREEZE);
         spawnFx(FX_ICE_SPIKES, x, y);
     }
     else if (attr == ATTR_TRAP)
@@ -606,8 +617,8 @@ bool CGame::loadLevel(const GameMode mode)
     m_health = getValStore(ID_DEFAULT_HEALTH);
     spawnMonsters();
     m_fx.clear();
-    m_pendingFx.clear();    // transient: dropped on level reset, like m_fx
-    m_bossLungeDue.clear(); // ditto: pending told lunges die with the level
+    m_pendingFx.clear();    // dropped on level reset, like m_fx (but saved)
+    m_bossLungeDue.clear(); // ditto
     resetStats();
     m_report = currentMapReport();
 
@@ -681,7 +692,6 @@ void CGame::decTimers()
         S_GOD_MODE_TIMER,
         S_EXTRA_SPEED_TIMER,
         S_RAGE_TIMER,
-        S_FREEZE_TIMER,
         S_FLASH,
         S_TIME_FREEZE_TIMER,
         S_SHAKE_TIMER,
@@ -690,6 +700,12 @@ void CGame::decTimers()
     {
         m_gameStats->dec(stat);
     }
+    // actor freeze M2: decTimers owns the decay of every CActor's freeze
+    // clock (player + all monsters/bullets; decFreeze is a no-op when the
+    // timer is already 0) — the AI gates only gate on it
+    m_player.decFreeze();
+    for (auto &actor : m_monsters)
+        actor.decFreeze();
 
     // F3: while time is stopped, a bell reverb rings on a fixed cadence
     // keyed to the freeze timer (deterministic: timer-derived, no RNG)
@@ -725,7 +741,6 @@ void CGame::resetStats()
         S_CLOSURE_TIMER,
         S_REVEAL_EXIT,
         S_IDLE_TIME,
-        S_FREEZE_TIMER,
         S_TIME_TAKEN,
         S_CHUTE,
         S_FLASH,
@@ -743,6 +758,7 @@ void CGame::resetStats()
     {
         m_gameStats->set(stat, 0);
     }
+    m_player.freeze(0); // actor freeze M2: level load thaws the player
 }
 
 /**
@@ -1282,6 +1298,14 @@ bool CGame::addHealth(const int hp, const bool silent, const bool hitRing, const
                                        static_cast<int>(getValStore(ID_MAX_SHIELDS)) + 1);
         const int hpToken = hp * (maxFactor - shields) * (1 + skill) / maxFactor;
         m_health = std::max(m_health + hpToken, 0);
+        // A frozen player's i-frame latch is parked too: advancePlayerPhase
+        // skips its hurt-stage bookkeeping while isFrozen(), so without this
+        // the stage stays HurtNone and every overlapping hit (boss hitbox,
+        // monster contact, ICE_SPIKE follow-ups) lands unchecked until thaw.
+        // Latch here: stage advance resumes at thaw, so one freeze instance
+        // costs exactly one landed hit.
+        if (isFrozen())
+            m_gameStats->set(S_PLAYER_HURT, HurtStart);
         if (!silent)
         {
             playSound(SOUND_OUCHFAST);
@@ -1738,6 +1762,59 @@ bool CGame::read(IFile &sfile)
         m_fx.emplace_back(std::move(fx));
     }
 
+    // pending strikes/tells (boss-phases plan M2): mid-cast telegraphs
+    // survive save/load; a dead or bogus entry is dropped, not fatal
+    m_pendingFx.clear();
+    uint16_t pendingCount = 0;
+    _R(&pendingCount, sizeof(pendingCount));
+    if (!countWithinBudget(pendingCount, sfile.getSize() - sfile.tell(), 11))
+    {
+        LOGE("save declares %u pending fx over %ld remaining bytes; rejected",
+             pendingCount, sfile.getSize() - sfile.tell());
+        return false;
+    }
+    for (uint16_t i = 0; i < pendingCount; ++i)
+    {
+        pendingFx_t p;
+        _R(&p.effectId, sizeof(p.effectId));
+        _R(&p.tileX, sizeof(p.tileX));
+        _R(&p.tileY, sizeof(p.tileY));
+        _R(&p.ticks, sizeof(p.ticks));
+        _R(&p.glowColor, sizeof(p.glowColor));
+        _R(&p.glowCaster, sizeof(p.glowCaster));
+        if (p.ticks <= 0)
+            continue; // tickFx counts down before testing; 0 never expires
+        if (p.effectId == TELEPORT_TELL)
+        {
+            // AI sentinel: fires by boss-list index; a caster the save
+            // no longer carries means nothing to teleport -- drop it
+            if (p.glowCaster < 0 || p.glowCaster >= static_cast<int16_t>(m_bosses.size()))
+                continue;
+            // M4b addendum: a locked silhouette destination off the (just
+            // restored) map is stale; rewind to the tell phase so the
+            // destination re-rolls at lock time
+            if (p.tileX >= 0 && !map.isValid(p.tileX, p.tileY))
+                p.tileX = p.tileY = -1;
+        }
+        else if (p.glowCaster < -1 || p.glowCaster >= static_cast<int16_t>(m_bosses.size()))
+            p.glowCaster = -1; // caster must survive with the boss list above
+        m_pendingFx.push_back(p);
+    }
+
+    // told-lunge due ticks (boss-phases plan M2), indexed like m_bosses
+    m_bossLungeDue.clear();
+    uint16_t lungeCount = 0;
+    _R(&lungeCount, sizeof(lungeCount));
+    if (!countWithinBudget(lungeCount, sfile.getSize() - sfile.tell(), 4))
+    {
+        LOGE("save declares %u lunge slots over %ld remaining bytes; rejected",
+             lungeCount, sfile.getSize() - sfile.tell());
+        return false;
+    }
+    m_bossLungeDue.resize(lungeCount, 0);
+    for (uint16_t i = 0; i < lungeCount; ++i)
+        _R(&m_bossLungeDue[i], sizeof(uint32_t));
+
     // clear events
     clearEvents();
     // the exit-announce flag is not serialized; on restore the level state
@@ -1853,6 +1930,24 @@ bool CGame::write(IFile &tfile)
     _W(&fxCount, sizeof(fxCount));
     for (const auto &fx : m_fx)
         _W(&fx, sizeof(fx));
+
+    // pending strikes/tells + lunge due ticks (boss-phases plan M2):
+    // field-by-field (no struct padding on the wire)
+    const uint16_t pendingCount = static_cast<uint16_t>(m_pendingFx.size());
+    _W(&pendingCount, sizeof(pendingCount));
+    for (const auto &p : m_pendingFx)
+    {
+        _W(&p.effectId, sizeof(p.effectId));
+        _W(&p.tileX, sizeof(p.tileX));
+        _W(&p.tileY, sizeof(p.tileY));
+        _W(&p.ticks, sizeof(p.ticks));
+        _W(&p.glowColor, sizeof(p.glowColor));
+        _W(&p.glowCaster, sizeof(p.glowCaster));
+    }
+    const uint16_t lungeCount = static_cast<uint16_t>(m_bossLungeDue.size());
+    _W(&lungeCount, sizeof(lungeCount));
+    for (const uint32_t due : m_bossLungeDue)
+        _W(&due, sizeof(due));
 
     // save animation state
     if (!m_animator->write(tfile))
@@ -2193,14 +2288,35 @@ void CGame::tickFx()
     // pending strikes: count down, spawn the fx on expiry (hint ends, fx runs)
     for (size_t i = 0; i < m_pendingFx.size();)
     {
-        if (--m_pendingFx[i].ticks > 0)
-            ++i;
-        else
+        if (m_pendingFx[i].ticks > 0)
+            --m_pendingFx[i].ticks;
+        if (m_pendingFx[i].ticks > 0)
         {
-            if (m_pendingFx[i].effectId >= 0)
-                spawnFx(m_pendingFx[i].effectId, m_pendingFx[i].tileX, m_pendingFx[i].tileY);
-            m_pendingFx.erase(m_pendingFx.begin() + static_cast<ptrdiff_t>(i));
+            ++i;
+            continue;
         }
+        if (m_pendingFx[i].effectId == TELEPORT_TELL)
+        {
+            ++i; // expired AI sentinel: manageBosses fires it (tick-seeded rng)
+            continue;
+        }
+        if (m_pendingFx[i].effectId >= 0)
+        {
+            const int fid = m_pendingFx[i].effectId;
+            const int fx_tx = m_pendingFx[i].tileX;
+            const int fx_ty = m_pendingFx[i].tileY;
+            spawnFx(fid, fx_tx, fx_ty);
+            // plan M5: a landing fire column burns the monsters and bosses
+            // standing on its tile (player damage rides the fx hitbox pass)
+            if (fid == FX_FIRE_COLUMN)
+                burnTile(Pos{static_cast<int16_t>(fx_tx), static_cast<int16_t>(fx_ty)});
+            // actor freeze mechanic M1: a landing ice column freezes the mob
+            // on its tile (the skill's freeze_on_hit still freezes only the
+            // player)
+            else if (fid == FX_ICE_SPIKES)
+                freezeTile(Pos{static_cast<int16_t>(fx_tx), static_cast<int16_t>(fx_ty)});
+        }
+        m_pendingFx.erase(m_pendingFx.begin() + static_cast<ptrdiff_t>(i));
     }
     // Index-based iteration: addHealth (skill hitboxes below) and onEnd
     // callbacks can spawnFx() into m_fx; emplace_back would invalidate
@@ -2498,12 +2614,16 @@ void CGame::decClosure()
 /**
  * @brief Determines if the player is frozen
  *
+ * Actor freeze M2: reads the player's own CActor freeze timer (was
+ * S_FREEZE_TIMER); every consumer (phase clock, input lockout, grey-out
+ * draw passes) goes through this one door.
+ *
  * @return true
  * @return false
  */
 bool CGame::isFrozen() const
 {
-    return m_gameStats->get(S_FREEZE_TIMER) != 0;
+    return m_player.isFrozen();
 }
 
 /**
