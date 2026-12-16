@@ -45,7 +45,6 @@ void CDlgTest::init(CMapArch *mapfile,  const int level)
     qDebug("CDlgTest::init");
     setZoom(true);
     CGameMixin::init(mapfile, level);
-    //m_cameraMode = CAMERA_MODE_DYNAMIC;
     connect(&m_timer, SIGNAL(timeout()), this, SLOT(mainLoop()));
 }
 
